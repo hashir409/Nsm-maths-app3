@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const XP_MAP = { Easy: 5, Medium: 10, Hard: 15 };
@@ -141,14 +141,12 @@ async function callAI(prompt) {
   } catch {
     const message = `AI backend returned an invalid response (HTTP ${res.status}).`;
     console.error(message);
-    alert(message);
     throw new Error(message);
   }
 
   if (!res.ok) {
     const message = data.error || `AI request failed (HTTP ${res.status}).`;
     console.error("AI request failed:", message);
-    alert(message);
     throw new Error(message);
   }
 
@@ -404,8 +402,60 @@ function StatsScreen({ progress, username, onBack, onLogout }) {
   );
 }
 
+function groupAttempts(question, results) {
+  const out = question.steps.map(() => []);
+  let s = 0;
+  for (const r of results) {
+    if (s >= out.length) break;
+    out[s].push(r);
+    if (r.correct) s++;
+  }
+  return out;
+}
+
+function ReviewPanel({ question, attempts, onClose }) {
+  return (
+    <div style={{position:"fixed",inset:0,background:"#0E0E1Cf5",zIndex:200,overflowY:"auto",padding:"20px 16px"}}>
+      <div style={{maxWidth:680,margin:"0 auto",paddingBottom:40}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div style={{fontSize:18,fontWeight:900,color:"#E8E8F5"}}>Right steps and your attempts</div>
+          <button onClick={onClose} style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:10,padding:"6px 14px",color:"#E8E8F5",cursor:"pointer",fontWeight:700}}>Close</button>
+        </div>
+        <div style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:14,padding:14,marginBottom:14,color:"#E8E8F5",fontSize:14,lineHeight:1.6,whiteSpace:"pre-wrap"}}>
+          {question.question}
+          {question.hasParts && (question.parts||[]).map((p,i)=><div key={i} style={{marginTop:4}}>{p}</div>)}
+        </div>
+        {question.steps.map((st, i) => {
+          const a = attempts[i] || [];
+          return (
+            <div key={i} style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:14,padding:14,marginBottom:12}}>
+              <div style={{fontWeight:800,color:"#818CF8",marginBottom:6}}>Step {i+1}: {st.label}</div>
+              <div style={{color:"#A0A0C0",fontSize:13,marginBottom:8}}>{st.task}</div>
+              <div style={{background:"#052E16",border:"1px solid #22C55E",borderRadius:10,padding:"8px 12px",color:"#22C55E",fontSize:14,marginBottom:8}}>
+                ✅ Right answer: {st.answer}
+              </div>
+              {a.length === 0 && <div style={{color:"#55557A",fontSize:13}}>Not attempted yet</div>}
+              {a.map((t, j) => (
+                <div key={j} style={{background:t.correct?"#052E16":"#2E0A0A",border:`1px solid ${t.correct?"#22C55E":"#EF4444"}`,borderRadius:10,padding:"8px 12px",marginBottom:6,fontSize:13,color:t.correct?"#22C55E":"#EF4444"}}>
+                  <div>{t.correct ? "✅ Correct" : "❌ Wrong"} (attempt {j+1}) — you wrote: <b>{t.studentAnswer}</b></div>
+                  {!t.correct && t.errorMessage && <div style={{marginTop:4,color:"#FCA5A5"}}>What went wrong: {t.errorMessage}</div>}
+                  {!t.correct && t.hint && <div style={{marginTop:2,color:"#FBBF24"}}>Hint: {t.hint}</div>}
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        <div style={{background:"#1E1800",border:"1px solid #7A5A00",borderRadius:14,padding:14,color:"#FEF3C7",fontSize:14,lineHeight:1.7,whiteSpace:"pre-wrap"}}>
+          <div style={{fontWeight:800,marginBottom:6,color:"#FCD34D"}}>📖 Full solution</div>
+          {question.fullSolution}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── MAIN APP ─────────────────────────────────────────────────────────────────
-export default function App() {
+function AppInner() {
   const [username, setUsername] = useState(null);
   const [progress, setProgress] = useState(null);
   const [view, setView]         = useState("home");
@@ -424,6 +474,7 @@ export default function App() {
   const [showHint, setShowHint] = useState(false);
   const [xpToast, setXpToast]   = useState(null);
   const inputRef = useRef(null);
+  const [showReview, setShowReview] = useState(false);
 
   useEffect(() => {
     const u = getSession();
@@ -456,13 +507,19 @@ export default function App() {
   const allDone = question && currentStep >= question.steps.length;
 
   async function fetchQuestion(sec, ch, bk, diff) {
+    if (loading) return;
     setLoading(true);
-    setQuestion(null); setStep(0); setInput(""); setResults([]);
-    setHintText(null); setShowHint(false); setShowSol(false);
     try {
       const q = await callAI(makeQPrompt(BOOKS[bk].label, ch.title, sec.title, diff));
+      if (!q || !Array.isArray(q.steps) || q.steps.length === 0) {
+        throw new Error("Question format sahi nahi aaya. Dobara try karo.");
+      }
+      setStep(0); setInput(""); setResults([]);
+      setHintText(null); setShowHint(false); setShowSol(false); setShowReview(false);
       setQuestion(q); setView("question");
-    } catch { alert("Question generate nahi hua. Dobara try karo."); }
+    } catch (e) {
+      alert((e && e.message) || "Question generate nahi hua. Dobara try karo.");
+    }
     setLoading(false);
   }
 
@@ -493,7 +550,7 @@ export default function App() {
         setStep(c => c+1); setInput("");
         setTimeout(() => inputRef.current?.focus(), 80);
       } else { setHintText(r.hint); }
-    } catch { alert("Check nahi hua. Dobara try karo."); }
+    } catch (e) { alert((e && e.message) || "Check nahi hua. Dobara try karo."); }
     setChecking(false);
   }
 
@@ -622,6 +679,9 @@ export default function App() {
 
   if (view === "question" && question) {
     const step = !allDone ? question.steps[currentStep] : null;
+    const attempts = groupAttempts(question, results);
+    const curAtt = attempts[currentStep] || [];
+    const lastAtt = curAtt[curAtt.length - 1];
     const freeLeft = HINT_FREE - (progress.hintsUsedToday||0);
     return (
       <div style={{...S,paddingBottom:160}}>
@@ -647,23 +707,28 @@ export default function App() {
             ))}
           </div>
 
-          {results.map((r,i)=>r.correct&&(
-            <div key={i} style={{background:"#0A2318",border:"1px solid #1B5C35",borderRadius:11,padding:"10px 14px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-              <div>
-                <div style={{fontSize:11,color:"#4ADE80",marginBottom:2}}>✓ {question.steps[i].label}</div>
-                <div style={{color:"#86EFAC",fontSize:13}}>{question.steps[i].task}</div>
+          {question.steps.slice(0, currentStep).map((st, i) => {
+            const a = attempts[i] || [];
+            const last = a[a.length - 1];
+            if (!last || !last.correct) return null;
+            return (
+              <div key={i} style={{background:"#0A2318",border:"1px solid #1B5C35",borderRadius:11,padding:"10px 14px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div>
+                  <div style={{fontSize:11,color:"#4ADE80",marginBottom:2}}>✓ {st.label}</div>
+                  <div style={{color:"#86EFAC",fontSize:13}}>{st.task}</div>
+                </div>
+                <div style={{color:"#4ADE80",fontWeight:700,fontSize:14}}>{last.studentAnswer}</div>
               </div>
-              <div style={{color:"#4ADE80",fontWeight:700,fontSize:14}}>{r.studentAnswer}</div>
-            </div>
-          ))}
+            );
+          })}
 
           {!allDone && step && (
             <div style={{background:"#1E1E35",border:"2px solid #4040AA",borderRadius:14,padding:"16px 18px",marginBottom:12}}>
               <div style={{fontSize:11,color:"#8888CC",marginBottom:6}}>{step.label} · Step {currentStep+1}/{question.steps.length}</div>
               <div style={{fontSize:15,color:"#C8C8E8",marginBottom:14,lineHeight:1.65}}>{step.task}</div>
-              {results[currentStep]&&!results[currentStep].correct&&(
+              {lastAtt&&!lastAtt.correct&&(
                 <div style={{background:"#2E0A0A",border:"1px solid #7F1D1D",borderRadius:10,padding:"9px 12px",marginBottom:12}}>
-                  <div style={{color:"#FCA5A5",fontSize:13,fontWeight:700}}>❌ {results[currentStep].errorMessage}</div>
+                  <div style={{color:"#FCA5A5",fontSize:13,fontWeight:700}}>❌ {lastAtt.errorMessage}</div>
                 </div>
               )}
               <div style={{display:"flex",gap:10}}>
@@ -712,6 +777,17 @@ export default function App() {
           <AdBanner/>
         </div>
 
+        <button onClick={()=>setShowReview(true)}
+          style={{position:"fixed",left:16,bottom:16,zIndex:150,background:"#1C1C2E",border:"1.5px solid #3B82F6",borderRadius:12,padding:"10px 14px",color:"#93C5FD",fontWeight:700,fontSize:13,cursor:"pointer"}}>
+          📋 Show right steps
+        </button>
+        {showReview && <ReviewPanel question={question} attempts={attempts} onClose={()=>setShowReview(false)} />}
+        {loading && (
+          <div style={{position:"fixed",inset:0,background:"#0E0E1Cee",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:16,zIndex:300}}>
+            <div style={{width:44,height:44,border:`4px solid ${book.color}33`,borderTop:`4px solid ${book.color}`,borderRadius:"50%",animation:"spin 0.8s linear infinite"}}/>
+            <div style={{color:"#8888AA",fontSize:14}}>Generating {difficulty} question…</div>
+          </div>
+        )}
         {showHint&&hintText&&(
           <div style={{position:"fixed",bottom:24,right:24,maxWidth:280,background:"#1E1A2E",border:"2px solid #F59E0B",borderRadius:16,padding:"14px 16px",boxShadow:"0 8px 30px #F59E0B40",zIndex:100}}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
@@ -725,5 +801,45 @@ export default function App() {
       </div>
     );
   }
-  return null;
+  return (
+    <div style={{...S,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:14}}>
+      <div>Kuch load nahi hua.</div>
+      <button onClick={()=>setView("home")} style={{background:"#3B82F6",border:"none",borderRadius:10,padding:"10px 18px",color:"#fff",fontWeight:700,cursor:"pointer"}}>Home par jao</button>
+    </div>
+  );
+}
+
+
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { err: null };
+  }
+  static getDerivedStateFromError(err) {
+    return { err };
+  }
+  componentDidCatch(err, info) {
+    console.error("APP CRASH:", err, info && info.componentStack);
+  }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return (
+      <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#E8E8F5",padding:24,fontFamily:"system-ui"}}>
+        <h2>Something went wrong</h2>
+        <p style={{color:"#EF4444",wordBreak:"break-word"}}>{String(this.state.err && this.state.err.message)}</p>
+        <button onClick={() => window.location.reload()}
+          style={{background:"#3B82F6",border:"none",borderRadius:10,padding:"10px 18px",color:"#fff",fontWeight:700,cursor:"pointer"}}>
+          Reload app
+        </button>
+      </div>
+    );
+  }
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppInner />
+    </ErrorBoundary>
+  );
 }
