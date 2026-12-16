@@ -66,7 +66,7 @@ const BOOKS = {
 
 // ─── SUPABASE (database + login) ─────────────────────────────────────────────
 const SB_URL = process.env.REACT_APP_SUPABASE_URL;
-const SB_KEY = process.env.REACT_APP_SUPABASE_ANON_KEY;
+const SB_KEY = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY;
 const supabase = SB_URL && SB_KEY ? createClient(SB_URL, SB_KEY) : null;
 
 async function loadProfile(userId) {
@@ -684,7 +684,7 @@ function AppInner() {
     return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#8888AA",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"system-ui"}}>Loading…</div>;
   }
   if (!supabase) {
-    return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#EF4444",display:"flex",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",fontFamily:"system-ui"}}>Supabase setup missing hai. Vercel mein REACT_APP_SUPABASE_URL aur REACT_APP_SUPABASE_ANON_KEY set karke redeploy karo.</div>;
+    return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#EF4444",display:"flex",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",fontFamily:"system-ui"}}>Supabase setup missing hai. Vercel mein REACT_APP_SUPABASE_URL aur REACT_APP_SUPABASE_PUBLISHABLE_KEY set karke redeploy karo.</div>;
   }
   if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
   if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
