@@ -5,7 +5,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function verifyUser(req) {
   const url = process.env.REACT_APP_SUPABASE_URL || process.env.SUPABASE_URL;
-  const anon = process.env.REACT_APP_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  const anon = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
   if (!url || !anon) return { ok: false, status: 500, error: "Vercel mein Supabase settings missing hain." };
 
   const header = req.headers.authorization || "";
