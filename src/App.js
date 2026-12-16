@@ -124,6 +124,74 @@ function xpToLevel(xp) {
   return { level: lv, current: xp - (t[lv-1]||0), next: (t[lv]||9999) - (t[lv-1]||0) };
 }
 
+function cleanMath(t) {
+  if (typeof t !== "string") return t;
+  let s = t;
+  for (let i = 0; i < 3; i++) {
+    s = s.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)");
+  }
+  s = s
+    .replace(/\\sqrt\s*\{([^{}]*)\}/g, "√($1)")
+    .replace(/\\(?:left|right)/g, "")
+    .replace(/\\times/g, "×")
+    .replace(/\\div/g, "÷")
+    .replace(/\\cdot/g, "·")
+    .replace(/\\leq?/g, "≤")
+    .replace(/\\geq?/g, "≥")
+    .replace(/\\neq/g, "≠")
+    .replace(/\\pi/g, "π")
+    .replace(/\\theta/g, "θ")
+    .replace(/\\circ/g, "°")
+    .replace(/\\%/g, "%")
+    .replace(/\^\{([^{}]*)\}/g, "^$1")
+    .replace(/_\{([^{}]*)\}/g, "_$1")
+    .replace(/\\[()\[\]]/g, "")
+    .replace(/\$/g, "");
+  return s;
+}
+
+function cleanDeep(v) {
+  if (typeof v === "string") return cleanMath(v);
+  if (Array.isArray(v)) return v.map(cleanDeep);
+  if (v && typeof v === "object") {
+    const o = {};
+    for (const k in v) o[k] = cleanDeep(v[k]);
+    return o;
+  }
+  return v;
+}
+
+const RECENT_KEY = "nsm_recent_questions";
+
+function getRecent(key) {
+  try {
+    const all = JSON.parse(localStorage.getItem(RECENT_KEY) || "{}");
+    return Array.isArray(all[key]) ? all[key] : [];
+  } catch { return []; }
+}
+
+function saveRecent(key, text) {
+  try {
+    const all = JSON.parse(localStorage.getItem(RECENT_KEY) || "{}");
+    const list = Array.isArray(all[key]) ? all[key] : [];
+    list.push(String(text || "").slice(0, 160));
+    all[key] = list.slice(-6);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(all));
+  } catch {}
+}
+
+function makeExtraRules(recent) {
+  const seed = Math.random().toString(36).slice(2, 8);
+  const themes = ["money and shopping", "sports", "travel and speed", "school and exams", "construction", "cooking", "science lab", "cricket", "farming", "no real-world context"];
+  const theme = themes[Math.floor(Math.random() * themes.length)];
+  let t = `\n\nExtra rules:\n- Use plain text only. Never use $ signs or LaTeX. Write powers as x^2, roots as sqrt(x), fractions as 3/4, money as Rs 50.\n- Variation seed: ${seed}. Use brand-new numbers, wording and sub-skill. Suggested context: ${theme}.`;
+  if (recent.length) {
+    t += `\n- Do NOT repeat or closely copy any of these earlier questions:\n` + recent.map(r => `  * ${r}`).join("\n");
+  }
+  t += `\n- Return ONLY the JSON object.`;
+  return t;
+}
+
 async function callAI(prompt) {
   const res = await fetch("/api/ai", {
     method: "POST",
@@ -150,7 +218,7 @@ async function callAI(prompt) {
     throw new Error(message);
   }
 
-  return data;
+  return cleanDeep(data);
 }
 
 function makeQPrompt(bookLabel, chTitle, secTitle, diff) {
@@ -510,10 +578,12 @@ function AppInner() {
     if (loading) return;
     setLoading(true);
     try {
-      const q = await callAI(makeQPrompt(BOOKS[bk].label, ch.title, sec.title, diff));
+      const memKey = `${bk}-${sec.id}-${diff}`;
+      const q = await callAI(makeQPrompt(BOOKS[bk].label, ch.title, sec.title, diff) + makeExtraRules(getRecent(memKey)));
       if (!q || !Array.isArray(q.steps) || q.steps.length === 0) {
         throw new Error("Question format sahi nahi aaya. Dobara try karo.");
       }
+      saveRecent(memKey, q.question);
       setStep(0); setInput(""); setResults([]);
       setHintText(null); setShowHint(false); setShowSol(false); setShowReview(false);
       setQuestion(q); setView("question");
