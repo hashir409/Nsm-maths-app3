@@ -1,48 +1,55 @@
-export default async function handler(req, res) {
-  res.setHeader("Cache-Control", "no-store");
+export const config = { maxDuration: 60 };
 
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({
-      error: "Only POST requests are allowed."
-    });
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function normalize(result) {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+
+  if (typeof result.correct === "boolean") {
+    return {
+      correct: result.correct,
+      errorMessage: String(result.errorMessage || ""),
+      hint: String(result.hint || "")
+    };
   }
-
-  const key = process.env.GEMINI_API_KEY;
-  const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-
-  if (!key) {
-    return res.status(500).json({
-      error: "Vercel settings mein GEMINI_API_KEY missing hai."
-    });
-  }
-
-  let body;
-
-  try {
-    body = typeof req.body === "string"
-      ? JSON.parse(req.body)
-      : req.body;
-  } catch {
-    return res.status(400).json({
-      error: "Invalid request JSON."
-    });
-  }
-
-  const prompt = body?.prompt;
 
   if (
-    typeof prompt !== "string" ||
-    !prompt.trim() ||
-    prompt.length > 12000
+    typeof result.question !== "string" ||
+    !result.question.trim() ||
+    result.fullSolution == null ||
+    !Array.isArray(result.steps) ||
+    result.steps.length === 0
   ) {
-    return res.status(400).json({
-      error: "Prompt missing hai ya bohat lamba hai."
+    return null;
+  }
+
+  const steps = [];
+  for (const st of result.steps) {
+    if (!st || st.label == null || st.task == null || st.answer == null) return null;
+    steps.push({
+      ...st,
+      label: String(st.label),
+      task: String(st.task),
+      answer: String(st.answer),
+      hint: String(st.hint || "Think about the method carefully.")
     });
   }
 
+  return {
+    ...result,
+    fullSolution: String(result.fullSolution),
+    steps,
+    parts: Array.isArray(result.parts) ? result.parts : [],
+    hasParts: Boolean(result.hasParts)
+  };
+}
+
+async function tryModel(model, key, prompt) {
+  let upstream;
+
   try {
-    const upstream = await fetch(
+    upstream = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
@@ -51,116 +58,106 @@ export default async function handler(req, res) {
           "x-goog-api-key": key
         },
         body: JSON.stringify({
-          contents: [
-            {
-              role: "user",
-              parts: [{ text: prompt }]
-            }
-          ],
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
           generationConfig: {
-            responseMimeType: "application/json"
+            responseMimeType: "application/json",
+            temperature: 1.2
           }
         }),
-        signal: AbortSignal.timeout(45000)
+        signal: AbortSignal.timeout(12000)
       }
     );
-
-    const raw = await upstream.text();
-    let data;
-
-    try {
-      data = JSON.parse(raw);
-    } catch {
-      return res.status(502).json({
-        error: `Google returned an invalid response (HTTP ${upstream.status}).`
-      });
-    }
-
-    if (!upstream.ok) {
-      const message = String(
-        data.error?.message ||
-        `Google request failed (HTTP ${upstream.status}).`
-      ).split(key).join("[REDACTED]");
-
-      return res.status(upstream.status).json({
-        error: message
-      });
-    }
-
-    const candidate = data.candidates?.[0];
-
-    const text = (candidate?.content?.parts || [])
-      .filter(part => typeof part.text === "string" && !part.thought)
-      .map(part => part.text)
-      .join("")
-      .trim();
-
-    if (!text) {
-      return res.status(502).json({
-        error: "Google ne usable answer nahi diya. Dobara try karo."
-      });
-    }
-
-    let result;
-
-    try {
-      result = JSON.parse(
-        text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
-      );
-    } catch {
-      return res.status(502).json({
-        error: "AI ka answer valid JSON nahi tha. Dobara try karo."
-      });
-    }
-
-    if (!result || typeof result !== "object" || Array.isArray(result)) {
-      return res.status(502).json({
-        error: "AI response ka format invalid tha."
-      });
-    }
-
-    if (typeof result.correct === "boolean") {
-      return res.status(200).json({
-        correct: result.correct,
-        errorMessage: String(result.errorMessage || ""),
-        hint: String(result.hint || "")
-      });
-    }
-
-    const validQuestion =
-      typeof result.question === "string" &&
-      result.question.trim() &&
-      typeof result.fullSolution === "string" &&
-      Array.isArray(result.steps) &&
-      result.steps.length > 0 &&
-      result.steps.every(step =>
-        step &&
-        typeof step.label === "string" &&
-        typeof step.task === "string" &&
-        typeof step.answer === "string" &&
-        typeof step.hint === "string"
-      );
-
-    if (!validQuestion) {
-      return res.status(502).json({
-        error: "AI question ka format incomplete tha. Dobara try karo."
-      });
-    }
-
-    return res.status(200).json({
-      ...result,
-      parts: Array.isArray(result.parts) ? result.parts : [],
-      hasParts: Boolean(result.hasParts)
-    });
-  } catch (error) {
-    const timedOut =
-      error?.name === "TimeoutError" ||
-      error?.name === "AbortError";
-
-    return res.status(timedOut ? 504 : 502).json({
-      error: timedOut
-        ? "AI request timeout ho gayi. Dobara try karo."
-        : "AI service se connection nahi hua. Dobara try karo."
-    });
+  } catch {
+    return { retry: true, status: 504, error: "AI request timeout ho gayi." };
   }
+
+  const raw = await upstream.text();
+  let data;
+
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { retry: true, status: 502, error: "Google ka response samajh nahi aaya." };
+  }
+
+  if (!upstream.ok) {
+    const msg = String(
+      (data.error && data.error.message) || `Google request failed (HTTP ${upstream.status}).`
+    ).split(key).join("[REDACTED]");
+    return { retry: RETRY_STATUS.has(upstream.status), status: upstream.status, error: msg };
+  }
+
+  const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+  const text = parts
+    .filter(p => typeof p.text === "string" && !p.thought)
+    .map(p => p.text)
+    .join("")
+    .trim();
+
+  if (!text) {
+    return { retry: true, status: 502, error: "Google ne usable answer nahi diya." };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+  } catch {
+    return { retry: true, status: 502, error: "AI ka answer valid JSON nahi tha." };
+  }
+
+  const result = normalize(parsed);
+  if (!result) {
+    return { retry: true, status: 502, error: "AI response ka format incomplete tha." };
+  }
+
+  return { ok: true, result };
+}
+
+export default async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+
+  if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
+    return res.status(405).json({ error: "Only POST requests are allowed." });
+  }
+
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) {
+    return res.status(500).json({ error: "Vercel settings mein GEMINI_API_KEY missing hai." });
+  }
+
+  const primary = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const fallback = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.8-flash";
+  const models = primary === fallback ? [primary] : [primary, fallback];
+
+  let body;
+  try {
+    body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+  } catch {
+    return res.status(400).json({ error: "Invalid request JSON." });
+  }
+
+  const prompt = body && body.prompt;
+  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 12000) {
+    return res.status(400).json({ error: "Prompt missing hai ya bohat lamba hai." });
+  }
+
+  let last = { status: 502, error: "AI service se jawab nahi mila." };
+
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await sleep(700 + Math.floor(Math.random() * 600));
+      const r = await tryModel(model, key, prompt);
+      if (r.ok) return res.status(200).json(r.result);
+      last = r;
+      if (!r.retry) break;
+    }
+  }
+
+  const busy = RETRY_STATUS.has(last.status);
+  return res.status(busy ? 503 : last.status || 502).json({
+    error: busy
+      ? "Abhi AI server busy hai. 10 second baad dobara try karo."
+      : last.error
+  });
 }
