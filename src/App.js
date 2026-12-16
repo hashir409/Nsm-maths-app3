@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import { createClient } from "@supabase/supabase-js";
 
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const XP_MAP = { Easy: 5, Medium: 10, Hard: 15 };
@@ -63,45 +64,38 @@ const BOOKS = {
   ]},
 };
 
-// ─── AUTH (localStorage – no backend needed) ─────────────────────────────────
-const USERS_KEY = "nsm_users";
-const SESSION_KEY = "nsm_session";
+// ─── SUPABASE (database + login) ─────────────────────────────────────────────
+const SB_URL = process.env.REACT_APP_SUPABASE_URL;
+const SB_KEY = process.env.REACT_APP_SUPABASE_ANON_KEY;
+const supabase = SB_URL && SB_KEY ? createClient(SB_URL, SB_KEY) : null;
 
-function getUsers() {
-  try { return JSON.parse(localStorage.getItem(USERS_KEY) || "{}"); } catch { return {}; }
-}
-function saveUsers(u) { localStorage.setItem(USERS_KEY, JSON.stringify(u)); }
-function getSession() {
-  try { return localStorage.getItem(SESSION_KEY) || null; } catch { return null; }
-}
-function setSession(u) { localStorage.setItem(SESSION_KEY, u || ""); }
-
-function registerUser(username, password) {
-  const users = getUsers();
-  if (users[username]) return { ok: false, error: "Username already taken" };
-  users[username] = { password, progress: freshProgress() };
-  saveUsers(users);
-  return { ok: true };
+async function loadProfile(userId) {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("username, progress, role, plan")
+    .eq("id", userId)
+    .single();
+  if (error) throw error;
+  return data;
 }
 
-function loginUser(username, password) {
-  const users = getUsers();
-  if (!users[username]) return { ok: false, error: "Username not found" };
-  if (users[username].password !== password) return { ok: false, error: "Wrong password" };
-  return { ok: true };
+async function saveProgressRemote(userId, progress) {
+  if (!supabase || !userId) return;
+  const { error } = await supabase.from("profiles").update({ progress }).eq("id", userId);
+  if (error) console.error("Progress save failed:", error.message);
 }
 
-function loadUserProgress(username) {
-  const users = getUsers();
-  return users[username]?.progress || freshProgress();
-}
-
-function saveUserProgress(username, progress) {
-  const users = getUsers();
-  if (users[username]) {
-    users[username].progress = progress;
-    saveUsers(users);
-  }
+function normalizeProgress(p) {
+  const base = freshProgress();
+  const src = p && typeof p === "object" ? p : {};
+  const out = {
+    ...base,
+    ...src,
+    totalSolved: { ...base.totalSolved, ...(src.totalSolved || {}) },
+    chapterProgress: src.chapterProgress || {},
+  };
+  if (out.hintsResetDate !== todayStr()) { out.hintsUsedToday = 0; out.hintsResetDate = todayStr(); }
+  return out;
 }
 
 // ─── PROGRESS HELPERS ────────────────────────────────────────────────────────
@@ -147,9 +141,9 @@ function cleanMath(t) {
     .replace(/_\{([^{}]*)\}/g, "_$1")
     .replace(/\\[()[\]]/g, "")
     .replace(/\$/g, "");
-
   return s;
 }
+
 function cleanDeep(v) {
   if (typeof v === "string") return cleanMath(v);
   if (Array.isArray(v)) return v.map(cleanDeep);
@@ -193,10 +187,16 @@ function makeExtraRules(recent) {
 }
 
 async function callAI(prompt) {
+  if (!supabase) throw new Error("Supabase setup missing hai.");
+  const { data: sess } = await supabase.auth.getSession();
+  const token = sess && sess.session ? sess.session.access_token : null;
+  if (!token) throw new Error("Login expire ho gaya. Dobara login karo.");
+
   const res = await fetch("/api/ai", {
     method: "POST",
     headers: {
-      "Content-Type": "application/json"
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${token}`
     },
     body: JSON.stringify({ prompt })
   });
@@ -257,30 +257,49 @@ function AdBanner({ slot = "horizontal" }) {
 }
 
 // ─── AUTH SCREEN ─────────────────────────────────────────────────────────────
-function AuthScreen({ onLogin }) {
+function AuthScreen({ onAuthed }) {
   const [mode, setMode] = useState("login");
+  const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
 
-  function handle() {
-    setError(""); setLoading(true);
-    const u = username.trim().toLowerCase();
-    const p = password;
-    if (!u || !p) { setError("Fill in all fields"); setLoading(false); return; }
-    if (p.length < 6) { setError("Password must be 6+ characters"); setLoading(false); return; }
-
-    if (mode === "signup") {
-      const r = registerUser(u, p);
-      if (!r.ok) { setError(r.error); setLoading(false); return; }
-      setSession(u);
-      onLogin(u);
-    } else {
-      const r = loginUser(u, p);
-      if (!r.ok) { setError(r.error); setLoading(false); return; }
-      setSession(u);
-      onLogin(u);
+  async function handle() {
+    if (loading) return;
+    setError(""); setInfo("");
+    const em = email.trim().toLowerCase();
+    const un = username.trim().toLowerCase();
+    if (!em || !password) { setError("Email aur password likho"); return; }
+    if (password.length < 6) { setError("Password 6+ characters ka hona chahiye"); return; }
+    if (mode === "signup" && !/^[a-z0-9_]{3,20}$/.test(un)) {
+      setError("Username 3-20 characters ka ho: sirf a-z, 0-9 aur _");
+      return;
+    }
+    setLoading(true);
+    try {
+      if (mode === "signup") {
+        const { data, error: err } = await supabase.auth.signUp({
+          email: em,
+          password,
+          options: { data: { username: un } }
+        });
+        if (err) throw err;
+        if (!data.session) {
+          setInfo("Account ban gaya. Email check karo, confirm karo, phir Sign In karo.");
+          setMode("login");
+        } else {
+          await onAuthed();
+        }
+      } else {
+        const { error: err } = await supabase.auth.signInWithPassword({ email: em, password });
+        if (err) throw err;
+        await onAuthed();
+      }
+    } catch (e) {
+      const m = String((e && e.message) || "Kuch ghalat ho gaya");
+      setError(/database error/i.test(m) ? "Ye username pehle se le liya gaya hai." : m);
     }
     setLoading(false);
   }
@@ -303,7 +322,7 @@ function AuthScreen({ onLogin }) {
         <div style={{background:"#1C1C2E",borderRadius:20,padding:"32px 28px",border:"1px solid #2E2E45"}}>
           <div style={{display:"flex",background:"#12121F",borderRadius:10,padding:4,marginBottom:24,gap:4}}>
             {["login","signup"].map(m => (
-              <button key={m} onClick={()=>{setMode(m);setError("");}}
+              <button key={m} onClick={()=>{setMode(m);setError("");setInfo("");}}
                 style={{flex:1,padding:"8px",borderRadius:8,border:"none",cursor:"pointer",fontWeight:700,fontSize:14,
                   background:mode===m?"#3B82F6":"transparent",
                   color:mode===m?"#fff":"#55557A",transition:"all 0.2s"}}>
@@ -312,11 +331,15 @@ function AuthScreen({ onLogin }) {
             ))}
           </div>
 
-          <input value={username} onChange={e=>setUsername(e.target.value)} placeholder="Username" style={inp} />
+          <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" type="email" style={inp} />
+          {mode === "signup" && (
+            <input value={username} onChange={e=>setUsername(e.target.value)} placeholder="Username (a-z, 0-9, _)" style={inp} />
+          )}
           <input value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (6+ chars)"
             type="password" style={inp} onKeyDown={e=>e.key==="Enter"&&handle()} />
 
           {error && <div style={{color:"#EF4444",fontSize:13,marginBottom:12,background:"#2E0A0A",padding:"8px 12px",borderRadius:8}}>{error}</div>}
+          {info && <div style={{color:"#4ADE80",fontSize:13,marginBottom:12,background:"#0A2318",padding:"8px 12px",borderRadius:8}}>{info}</div>}
 
           <button onClick={handle} disabled={loading}
             style={{width:"100%",background:"#3B82F6",border:"none",borderRadius:12,padding:"14px",color:"#fff",fontWeight:800,fontSize:16,cursor:"pointer",opacity:loading?0.6:1}}>
@@ -325,7 +348,7 @@ function AuthScreen({ onLogin }) {
 
           <div style={{textAlign:"center",marginTop:20,fontSize:13,color:"#55557A"}}>
             {mode==="login" ? "No account? " : "Already have one? "}
-            <button onClick={()=>{setMode(mode==="login"?"signup":"login");setError("");}}
+            <button onClick={()=>{setMode(mode==="login"?"signup":"login");setError("");setInfo("");}}
               style={{background:"none",border:"none",color:"#3B82F6",cursor:"pointer",fontWeight:700,fontSize:13}}>
               {mode==="login" ? "Sign Up" : "Sign In"}
             </button>
@@ -334,7 +357,7 @@ function AuthScreen({ onLogin }) {
 
         <AdBanner />
         <div style={{textAlign:"center",color:"#33335A",fontSize:11,marginTop:16}}>
-          Your data is stored locally on this device.
+          Your progress is saved to your account.
         </div>
       </div>
     </div>
@@ -401,7 +424,7 @@ function DiffPicker({ val, onChange }) {
   );
 }
 
-function StatsScreen({ progress, username, onBack, onLogout }) {
+function StatsScreen({ progress, username, plan, onBack, onLogout }) {
   const { level, current, next } = xpToLevel(progress.xp);
   const ts = progress.totalSolved;
   return (
@@ -418,7 +441,7 @@ function StatsScreen({ progress, username, onBack, onLogout }) {
           </div>
           <div>
             <div style={{fontWeight:800,fontSize:17}}>@{username}</div>
-            <div style={{color:"#55557A",fontSize:13,marginTop:2}}>Level {level} · {progress.xp} XP total</div>
+            <div style={{color:"#55557A",fontSize:13,marginTop:2}}>Level {level} · {progress.xp} XP total · {plan === "premium" ? "Premium" : "Free"} plan</div>
           </div>
         </div>
 
@@ -525,6 +548,9 @@ function ReviewPanel({ question, attempts, onClose }) {
 // ─── MAIN APP ─────────────────────────────────────────────────────────────────
 function AppInner() {
   const [username, setUsername] = useState(null);
+  const [userId, setUserId]     = useState(null);
+  const [profile, setProfile]   = useState(null);
+  const [authReady, setAuthReady] = useState(false);
   const [progress, setProgress] = useState(null);
   const [view, setView]         = useState("home");
   const [bookKey, setBookKey]   = useState(null);
@@ -544,31 +570,49 @@ function AppInner() {
   const inputRef = useRef(null);
   const [showReview, setShowReview] = useState(false);
 
-  useEffect(() => {
-    const u = getSession();
-    if (u) {
-      let p = loadUserProgress(u);
-      if (p.hintsResetDate !== todayStr()) { p.hintsUsedToday = 0; p.hintsResetDate = todayStr(); }
-      setUsername(u); setProgress(p);
-    }
+  const clearUser = useCallback(() => {
+    setUserId(null); setUsername(null); setProfile(null); setProgress(null);
   }, []);
+
+  const refreshSession = useCallback(async () => {
+    if (!supabase) { setAuthReady(true); return; }
+    const { data } = await supabase.auth.getSession();
+    const session = data ? data.session : null;
+    if (!session) { clearUser(); setAuthReady(true); return; }
+    try {
+      const prof = await loadProfile(session.user.id);
+      setUserId(session.user.id);
+      setUsername(prof.username || (session.user.email || "student").split("@")[0]);
+      setProfile({ role: prof.role, plan: prof.plan });
+      setProgress(normalizeProgress(prof.progress));
+    } catch (e) {
+      console.error("Profile load failed:", e);
+      alert("Profile load nahi hua. Page refresh karke dobara try karo.");
+    }
+    setAuthReady(true);
+  }, [clearUser]);
+
+  useEffect(() => {
+    refreshSession();
+    if (!supabase) return undefined;
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") clearUser();
+    });
+    return () => data.subscription.unsubscribe();
+  }, [refreshSession, clearUser]);
 
   const updateProgress = useCallback((updater) => {
     setProgress(prev => {
       const next = updater(prev);
-      saveUserProgress(username, next);
+      saveProgressRemote(userId, next);
       return next;
     });
-  }, [username]);
+  }, [userId]);
 
-  function handleLogin(u) {
-    let p = loadUserProgress(u);
-    if (p.hintsResetDate !== todayStr()) { p.hintsUsedToday = 0; p.hintsResetDate = todayStr(); }
-    setUsername(u); setProgress(p);
-  }
-
-  function handleLogout() {
-    setSession(null); setUsername(null); setProgress(null); setView("home");
+  async function handleLogout() {
+    if (supabase) await supabase.auth.signOut();
+    clearUser();
+    setView("home");
   }
 
   const book = bookKey ? BOOKS[bookKey] : null;
@@ -636,8 +680,14 @@ function AppInner() {
     setShowHint(true);
   }
 
-  if (!username) return <AuthScreen onLogin={handleLogin} />;
-  if (view === "stats") return <StatsScreen progress={progress} username={username} onBack={()=>setView("home")} onLogout={handleLogout} />;
+  if (!authReady) {
+    return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#8888AA",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"system-ui"}}>Loading…</div>;
+  }
+  if (!supabase) {
+    return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#EF4444",display:"flex",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",fontFamily:"system-ui"}}>Supabase setup missing hai. Vercel mein REACT_APP_SUPABASE_URL aur REACT_APP_SUPABASE_ANON_KEY set karke redeploy karo.</div>;
+  }
+  if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
+  if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
 
   const S = { fontFamily:"system-ui,-apple-system,sans-serif", minHeight:"100vh", background:"#0E0E1C", color:"#E8E8F5" };
 
