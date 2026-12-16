@@ -3,6 +3,29 @@ export const config = { maxDuration: 60 };
 const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+async function verifyUser(req) {
+  const url = process.env.REACT_APP_SUPABASE_URL || process.env.SUPABASE_URL;
+  const anon = process.env.REACT_APP_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  if (!url || !anon) return { ok: false, status: 500, error: "Vercel mein Supabase settings missing hain." };
+
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token) return { ok: false, status: 401, error: "Login expire ho gaya. Dobara login karo." };
+
+  try {
+    const r = await fetch(`${url}/auth/v1/user`, {
+      headers: { Authorization: `Bearer ${token}`, apikey: anon },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!r.ok) return { ok: false, status: 401, error: "Login expire ho gaya. Dobara login karo." };
+    const user = await r.json();
+    if (!user || !user.id) return { ok: false, status: 401, error: "Login expire ho gaya. Dobara login karo." };
+    return { ok: true, user };
+  } catch {
+    return { ok: false, status: 503, error: "Login check nahi ho saka. Dobara try karo." };
+  }
+}
+
 function normalize(result) {
   if (!result || typeof result !== "object" || Array.isArray(result)) return null;
 
@@ -119,6 +142,11 @@ export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Only POST requests are allowed." });
+  }
+
+  const auth = await verifyUser(req);
+  if (!auth.ok) {
+    return res.status(auth.status).json({ error: auth.error });
   }
 
   const key = process.env.GEMINI_API_KEY;
