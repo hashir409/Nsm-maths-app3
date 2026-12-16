@@ -187,10 +187,10 @@ function makeExtraRules(recent) {
 }
 
 async function callAI(prompt) {
-  if (!supabase) throw new Error("Supabase setup missing hai.");
+  if (!supabase) throw new Error("Supabase setup is missing. Please contact support.");
   const { data: sess } = await supabase.auth.getSession();
   const token = sess && sess.session ? sess.session.access_token : null;
-  if (!token) throw new Error("Login expire ho gaya. Dobara login karo.");
+  if (!token) throw new Error("Your session has expired. Please sign in again.");
 
   const res = await fetch("/api/ai", {
     method: "POST",
@@ -271,10 +271,10 @@ function AuthScreen({ onAuthed }) {
     setError(""); setInfo("");
     const em = email.trim().toLowerCase();
     const un = username.trim().toLowerCase();
-    if (!em || !password) { setError("Email aur password likho"); return; }
-    if (password.length < 6) { setError("Password 6+ characters ka hona chahiye"); return; }
+    if (!em || !password) { setError("Please enter your email and password."); return; }
+    if (password.length < 6) { setError("Password must be at least 6 characters."); return; }
     if (mode === "signup" && !/^[a-z0-9_]{3,20}$/.test(un)) {
-      setError("Username 3-20 characters ka ho: sirf a-z, 0-9 aur _");
+      setError("Username must be 3-20 characters: only a-z, 0-9 and _.");
       return;
     }
     setLoading(true);
@@ -286,8 +286,11 @@ function AuthScreen({ onAuthed }) {
           options: { data: { username: un } }
         });
         if (err) throw err;
+        if (data.user && data.user.identities && data.user.identities.length === 0) {
+          throw new Error("An account with this email already exists. Please sign in.");
+        }
         if (!data.session) {
-          setInfo("Account ban gaya. Email check karo, confirm karo, phir Sign In karo.");
+          setInfo("Account created. Check your email, confirm it, then sign in.");
           setMode("login");
         } else {
           await onAuthed();
@@ -298,8 +301,15 @@ function AuthScreen({ onAuthed }) {
         await onAuthed();
       }
     } catch (e) {
-      const m = String((e && e.message) || "Kuch ghalat ho gaya");
-      setError(/database error/i.test(m) ? "Ye username pehle se le liya gaya hai." : m);
+      const m = String((e && e.message) || "Something went wrong. Please try again.");
+      const code = (e && e.code) || "";
+      let msg = m;
+      if (/database error/i.test(m)) msg = "This username is already taken.";
+      else if (code === "email_not_confirmed" || /not confirmed/i.test(m)) msg = "Your email is not confirmed yet. Click the link in the confirmation email, then sign in.";
+      else if (code === "over_email_send_rate_limit" || /rate limit/i.test(m)) msg = "Too many emails were requested. Please wait a while and try again.";
+      else if (code === "invalid_credentials" || /invalid login/i.test(m)) msg = "Incorrect email or password.";
+      else if (code === "user_already_exists" || /already registered/i.test(m)) msg = "An account with this email already exists. Please sign in.";
+      setError(msg);
     }
     setLoading(false);
   }
@@ -587,7 +597,7 @@ function AppInner() {
       setProgress(normalizeProgress(prof.progress));
     } catch (e) {
       console.error("Profile load failed:", e);
-      alert("Profile load nahi hua. Page refresh karke dobara try karo.");
+      alert("Could not load your profile. Please refresh the page and try again.");
     }
     setAuthReady(true);
   }, [clearUser]);
@@ -625,14 +635,14 @@ function AppInner() {
       const memKey = `${bk}-${sec.id}-${diff}`;
       const q = await callAI(makeQPrompt(BOOKS[bk].label, ch.title, sec.title, diff) + makeExtraRules(getRecent(memKey)));
       if (!q || !Array.isArray(q.steps) || q.steps.length === 0) {
-        throw new Error("Question format sahi nahi aaya. Dobara try karo.");
+        throw new Error("The question came back in an invalid format. Please try again.");
       }
       saveRecent(memKey, q.question);
       setStep(0); setInput(""); setResults([]);
       setHintText(null); setShowHint(false); setShowSol(false); setShowReview(false);
       setQuestion(q); setView("question");
     } catch (e) {
-      alert((e && e.message) || "Question generate nahi hua. Dobara try karo.");
+      alert((e && e.message) || "Could not generate a question. Please try again.");
     }
     setLoading(false);
   }
@@ -664,7 +674,7 @@ function AppInner() {
         setStep(c => c+1); setInput("");
         setTimeout(() => inputRef.current?.focus(), 80);
       } else { setHintText(r.hint); }
-    } catch (e) { alert((e && e.message) || "Check nahi hua. Dobara try karo."); }
+    } catch (e) { alert((e && e.message) || "Could not check your answer. Please try again."); }
     setChecking(false);
   }
 
@@ -923,8 +933,8 @@ function AppInner() {
   }
   return (
     <div style={{...S,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:14}}>
-      <div>Kuch load nahi hua.</div>
-      <button onClick={()=>setView("home")} style={{background:"#3B82F6",border:"none",borderRadius:10,padding:"10px 18px",color:"#fff",fontWeight:700,cursor:"pointer"}}>Home par jao</button>
+      <div>Something failed to load.</div>
+      <button onClick={()=>setView("home")} style={{background:"#3B82F6",border:"none",borderRadius:10,padding:"10px 18px",color:"#fff",fontWeight:700,cursor:"pointer"}}>Go to Home</button>
     </div>
   );
 }
