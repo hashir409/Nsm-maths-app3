@@ -145,11 +145,11 @@ function cleanMath(t) {
     .replace(/\\%/g, "%")
     .replace(/\^\{([^{}]*)\}/g, "^$1")
     .replace(/_\{([^{}]*)\}/g, "_$1")
-    .replace(/\\[()\[\]]/g, "")
+    .replace(/\\[()[\]]/g, "")
     .replace(/\$/g, "");
+
   return s;
 }
-
 function cleanDeep(v) {
   if (typeof v === "string") return cleanMath(v);
   if (Array.isArray(v)) return v.map(cleanDeep);
