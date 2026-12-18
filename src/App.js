@@ -265,6 +265,7 @@ function AuthScreen({ onAuthed }) {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showPw, setShowPw] = useState(false);
 
   async function handle() {
     if (loading) return;
@@ -341,12 +342,22 @@ function AuthScreen({ onAuthed }) {
             ))}
           </div>
 
-          <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" type="email" style={inp} />
+          <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" type="email"
+            autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" style={inp} />
           {mode === "signup" && (
-            <input value={username} onChange={e=>setUsername(e.target.value)} placeholder="Username (a-z, 0-9, _)" style={inp} />
+            <input value={username} onChange={e=>setUsername(e.target.value)} placeholder="Username (a-z, 0-9, _)"
+              autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" style={inp} />
           )}
-          <input value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (6+ chars)"
-            type="password" style={inp} onKeyDown={e=>e.key==="Enter"&&handle()} />
+          <div style={{position:"relative"}}>
+            <input value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (6+ chars)"
+              type={showPw ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              autoComplete={mode==="login" ? "current-password" : "new-password"}
+              style={{...inp, paddingRight:64}} onKeyDown={e=>e.key==="Enter"&&handle()} />
+            <button type="button" onClick={()=>setShowPw(v=>!v)}
+              style={{position:"absolute",right:12,top:12,background:"none",border:"none",color:"#3B82F6",cursor:"pointer",fontWeight:700,fontSize:13}}>
+              {showPw ? "Hide" : "Show"}
+            </button>
+          </div>
 
           {error && <div style={{color:"#EF4444",fontSize:13,marginBottom:12,background:"#2E0A0A",padding:"8px 12px",borderRadius:8}}>{error}</div>}
           {info && <div style={{color:"#4ADE80",fontSize:13,marginBottom:12,background:"#0A2318",padding:"8px 12px",borderRadius:8}}>{info}</div>}
