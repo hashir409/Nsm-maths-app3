@@ -242,16 +242,25 @@ Return ONLY: {"correct":true,"errorMessage":"if wrong","hint":"helpful hint"}`;
 }
 
 // ─── AD COMPONENT ────────────────────────────────────────────────────────────
-function AdBanner({ slot = "horizontal" }) {
+const ADSENSE_CLIENT = process.env.REACT_APP_ADSENSE_CLIENT;
+const ADSENSE_SLOT = process.env.REACT_APP_ADSENSE_SLOT;
+let CURRENT_PLAN = "free";
+
+function AdBanner() {
+  const show = !!ADSENSE_CLIENT && !!ADSENSE_SLOT && CURRENT_PLAN !== "premium";
   useEffect(() => {
-    try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch {}
-  }, []);
+    if (!show) return;
+    try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) {}
+  }, [show]);
+  if (!show) return null;
   return (
-    <div style={{
-      background:"#1A1A2E", border:"1px dashed #2E2E45", borderRadius:10,
-      padding:"12px", textAlign:"center", margin:"12px 0", color:"#33335A", fontSize:12
-    }}>
-      📢 Ad Space — Configure AdSense after deployment
+    <div style={{margin:"12px 0",textAlign:"center",overflow:"hidden"}}>
+      <ins className="adsbygoogle"
+        style={{display:"block"}}
+        data-ad-client={ADSENSE_CLIENT}
+        data-ad-slot={ADSENSE_SLOT}
+        data-ad-format="auto"
+        data-full-width-responsive="true" />
     </div>
   );
 }
@@ -590,6 +599,8 @@ function AppInner() {
   const [xpToast, setXpToast]   = useState(null);
   const inputRef = useRef(null);
   const [showReview, setShowReview] = useState(false);
+
+  CURRENT_PLAN = profile && profile.plan ? profile.plan : "free";
 
   const clearUser = useCallback(() => {
     setUserId(null); setUsername(null); setProfile(null); setProgress(null);
