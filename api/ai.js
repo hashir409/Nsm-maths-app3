@@ -6,23 +6,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function verifyUser(req) {
   const url = process.env.REACT_APP_SUPABASE_URL || process.env.SUPABASE_URL;
   const anon = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !anon) return { ok: false, status: 500, error: "Vercel mein Supabase settings missing hain." };
+  if (!url || !anon) return { ok: false, status: 500, error: "Server configuration is missing (Supabase)." };
 
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  if (!token) return { ok: false, status: 401, error: "Login expire ho gaya. Dobara login karo." };
+  if (!token) return { ok: false, status: 401, error: "Your session has expired. Please sign in again." };
 
   try {
     const r = await fetch(`${url}/auth/v1/user`, {
       headers: { Authorization: `Bearer ${token}`, apikey: anon },
       signal: AbortSignal.timeout(8000)
     });
-    if (!r.ok) return { ok: false, status: 401, error: "Login expire ho gaya. Dobara login karo." };
+    if (!r.ok) return { ok: false, status: 401, error: "Your session has expired. Please sign in again." };
     const user = await r.json();
-    if (!user || !user.id) return { ok: false, status: 401, error: "Login expire ho gaya. Dobara login karo." };
+    if (!user || !user.id) return { ok: false, status: 401, error: "Your session has expired. Please sign in again." };
     return { ok: true, user };
   } catch {
-    return { ok: false, status: 503, error: "Login check nahi ho saka. Dobara try karo." };
+    return { ok: false, status: 503, error: "Could not verify your login. Please try again." };
   }
 }
 
@@ -91,7 +91,7 @@ async function tryModel(model, key, prompt) {
       }
     );
   } catch {
-    return { retry: true, status: 504, error: "AI request timeout ho gayi." };
+    return { retry: true, status: 504, error: "The AI request timed out." };
   }
 
   const raw = await upstream.text();
@@ -100,7 +100,7 @@ async function tryModel(model, key, prompt) {
   try {
     data = JSON.parse(raw);
   } catch {
-    return { retry: true, status: 502, error: "Google ka response samajh nahi aaya." };
+    return { retry: true, status: 502, error: "The AI service returned an unreadable response." };
   }
 
   if (!upstream.ok) {
@@ -118,22 +118,50 @@ async function tryModel(model, key, prompt) {
     .trim();
 
   if (!text) {
-    return { retry: true, status: 502, error: "Google ne usable answer nahi diya." };
+    return { retry: true, status: 502, error: "The AI service returned no usable answer." };
   }
 
   let parsed;
   try {
     parsed = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
   } catch {
-    return { retry: true, status: 502, error: "AI ka answer valid JSON nahi tha." };
+    return { retry: true, status: 502, error: "The AI answer was not valid JSON." };
   }
 
   const result = normalize(parsed);
   if (!result) {
-    return { retry: true, status: 502, error: "AI response ka format incomplete tha." };
+    return { retry: true, status: 502, error: "The AI response format was incomplete." };
   }
 
   return { ok: true, result };
+}
+
+
+async function consumeQuestion(req) {
+  const url = process.env.REACT_APP_SUPABASE_URL || process.env.SUPABASE_URL;
+  const anon = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY;
+  const token = (req.headers.authorization || "").slice(7);
+  try {
+    const r = await fetch(`${url}/rest/v1/rpc/consume_question`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, apikey: anon, "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!r.ok) return { ok: false, status: 503, error: "Could not check your daily limit. Please try again." };
+    const d = await r.json();
+    if (d && d.ok) return { ok: true };
+    if (d && d.reason === "limit") {
+      const names = { free: "Free", pro: "Pro", plus: "Plus", live: "Live Class" };
+      return {
+        ok: false, status: 429,
+        error: `Daily limit reached (${d.used}/${d.limit} questions on the ${names[d.plan] || "Free"} plan). Come back tomorrow or upgrade for more.`
+      };
+    }
+    return { ok: false, status: 401, error: "Your session has expired. Please sign in again." };
+  } catch {
+    return { ok: false, status: 503, error: "Could not check your daily limit. Please try again." };
+  }
 }
 
 export default async function handler(req, res) {
@@ -151,7 +179,7 @@ export default async function handler(req, res) {
 
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
-    return res.status(500).json({ error: "Vercel settings mein GEMINI_API_KEY missing hai." });
+    return res.status(500).json({ error: "Server configuration is missing (AI key)." });
   }
 
   const primary = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
@@ -167,10 +195,16 @@ export default async function handler(req, res) {
 
   const prompt = body && body.prompt;
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 12000) {
-    return res.status(400).json({ error: "Prompt missing hai ya bohat lamba hai." });
+    return res.status(400).json({ error: "Prompt is missing or too long." });
   }
 
-  let last = { status: 502, error: "AI service se jawab nahi mila." };
+  const isQuestion = (body && body.kind === "question") || /Generate ONE exercise question/i.test(prompt);
+  if (isQuestion) {
+    const q = await consumeQuestion(req);
+    if (!q.ok) return res.status(q.status).json({ error: q.error });
+  }
+
+  let last = { status: 502, error: "No response from the AI service." };
 
   for (const model of models) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -185,7 +219,7 @@ export default async function handler(req, res) {
   const busy = RETRY_STATUS.has(last.status);
   return res.status(busy ? 503 : last.status || 502).json({
     error: busy
-      ? "Abhi AI server busy hai. 10 second baad dobara try karo."
+      ? "The AI server is busy right now. Please try again in 10 seconds."
       : last.error
   });
 }
