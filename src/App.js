@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const XP_MAP = { Easy: 5, Medium: 10, Hard: 15 };
 const HINT_FREE = 3;
-const HINT_COST = 10;
+const HINT_COST = 15;
 const DC = { Easy: "#22C55E", Medium: "#F59E0B", Hard: "#EF4444" };
 const DB = { Easy: "#052E16", Medium: "#1C1200", Hard: "#1C0000" };
 
@@ -186,7 +186,7 @@ function makeExtraRules(recent) {
   return t;
 }
 
-async function callAI(prompt) {
+async function callAI(prompt, kind = "check") {
   if (!supabase) throw new Error("Supabase setup is missing. Please contact support.");
   const { data: sess } = await supabase.auth.getSession();
   const token = sess && sess.session ? sess.session.access_token : null;
@@ -198,7 +198,7 @@ async function callAI(prompt) {
       "Content-Type": "application/json",
       "Authorization": `Bearer ${token}`
     },
-    body: JSON.stringify({ prompt })
+    body: JSON.stringify({ prompt, kind })
   });
 
   const raw = await res.text();
@@ -513,7 +513,7 @@ function StatsScreen({ progress, username, plan, onBack, onLogout }) {
             </div>
             <div>
               <div style={{fontSize:14,fontWeight:700}}>{Math.max(0,HINT_FREE-(progress.hintsUsedToday||0))} free today</div>
-              <div style={{fontSize:12,color:"#55557A",marginTop:2}}>Extra = 10 XP each · Resets daily</div>
+              <div style={{fontSize:12,color:"#55557A",marginTop:2}}>Extra = 15 XP each · Resets daily</div>
             </div>
           </div>
         </div>
@@ -655,7 +655,7 @@ function AppInner() {
     setLoading(true);
     try {
       const memKey = `${bk}-${sec.id}-${diff}`;
-      const q = await callAI(makeQPrompt(BOOKS[bk].label, ch.title, sec.title, diff) + makeExtraRules(getRecent(memKey)));
+      const q = await callAI(makeQPrompt(BOOKS[bk].label, ch.title, sec.title, diff) + makeExtraRules(getRecent(memKey)), "question");
       if (!q || !Array.isArray(q.steps) || q.steps.length === 0) {
         throw new Error("The question came back in an invalid format. Please try again.");
       }
@@ -703,7 +703,7 @@ function AppInner() {
   async function useHint() {
     const freeLeft = HINT_FREE - (progress.hintsUsedToday||0);
     if (freeLeft <= 0) {
-      if (progress.xp < HINT_COST) { alert("Not enough XP! Need 10 XP for a hint."); return; }
+      if (progress.xp < HINT_COST) { alert("Not enough XP! Need 15 XP for a hint."); return; }
       updateProgress(p => ({ ...p, xp: p.xp - HINT_COST, hintsUsedToday: p.hintsUsedToday+1 }));
     } else {
       updateProgress(p => ({ ...p, hintsUsedToday: p.hintsUsedToday+1 }));
