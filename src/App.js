@@ -72,7 +72,7 @@ const supabase = SB_URL && SB_KEY ? createClient(SB_URL, SB_KEY) : null;
 async function loadProfile(userId) {
   const { data, error } = await supabase
     .from("profiles")
-    .select("username, progress, role, plan")
+    .select("username, progress, role, plan, bonus_hints")
     .eq("id", userId)
     .single();
   if (error) throw error;
@@ -215,7 +215,9 @@ async function callAI(prompt, kind = "check") {
   if (!res.ok) {
     const message = data.error || `AI request failed (HTTP ${res.status}).`;
     console.error("AI request failed:", message);
-    throw new Error(message);
+    const err = new Error(message);
+    if (res.status === 429) err.code = "limit";
+    throw err;
   }
 
   return cleanDeep(data);
@@ -247,7 +249,7 @@ const ADSENSE_SLOT = process.env.REACT_APP_ADSENSE_SLOT;
 let CURRENT_PLAN = "free";
 
 function AdBanner() {
-  const show = !!ADSENSE_CLIENT && !!ADSENSE_SLOT && CURRENT_PLAN !== "premium";
+  const show = !!ADSENSE_CLIENT && !!ADSENSE_SLOT && !["plus", "live"].includes(CURRENT_PLAN);
   useEffect(() => {
     if (!show) return;
     try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) {}
@@ -261,6 +263,127 @@ function AdBanner() {
         data-ad-slot={ADSENSE_SLOT}
         data-ad-format="auto"
         data-full-width-responsive="true" />
+    </div>
+  );
+}
+
+// ─── PLANS & UPGRADE ─────────────────────────────────────────────────────────
+const PLAN_NAMES = { free: "Free", pro: "Pro", plus: "Plus", live: "Live Class" };
+
+const PLANS = [
+  { id: "free", name: "Free", price: "$0", color: "#55557A",
+    features: ["5 questions per day", "3 free hints per day (extra hint = 15 XP)", "Includes ads"] },
+  { id: "pro", name: "Pro", price: "$7.99", color: "#3B82F6",
+    features: ["15 questions per day", "3 hints per day + 20 bonus hints (one time)", "Quiz generator for 1 chapter (coming soon)", "Includes ads"] },
+  { id: "plus", name: "Plus", price: "$12.99", color: "#A855F7", badge: "Best value",
+    features: ["Everything in Pro", "25 questions per day", "See the right step", "AI teacher explains the method and every step (coming soon)", "No ads"] },
+  { id: "live", name: "Live Class", price: "$39.99", color: "#F59E0B", soon: true,
+    features: ["Everything in Plus", "Live classes with an approved teacher", "Teacher tracks your progress"] },
+];
+const PLAN_ORDER = { free: 0, pro: 1, plus: 2, live: 3 };
+
+function LimitModal() {
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    const on = e => setMsg((e && e.detail) || "You have reached your daily limit.");
+    window.addEventListener("nsm-limit", on);
+    return () => window.removeEventListener("nsm-limit", on);
+  }, []);
+  if (!msg) return null;
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+      <div style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:18,padding:"26px 24px",maxWidth:380,width:"100%",textAlign:"center",color:"#E8E8F5",fontFamily:"system-ui,sans-serif"}}>
+        <div style={{fontSize:34,marginBottom:8}}>🚀</div>
+        <div style={{fontWeight:800,fontSize:18,marginBottom:8}}>Daily limit reached</div>
+        <div style={{color:"#A0A0C0",fontSize:14,marginBottom:20,lineHeight:1.5}}>{msg}</div>
+        <button onClick={()=>{ setMsg(""); window.dispatchEvent(new Event("nsm-open-pricing")); }}
+          style={{width:"100%",background:"#3B82F6",border:"none",borderRadius:12,padding:"13px",color:"#fff",fontWeight:800,fontSize:15,cursor:"pointer",marginBottom:10}}>
+          Upgrade for more
+        </button>
+        <button onClick={()=>setMsg("")}
+          style={{background:"none",border:"none",color:"#55557A",cursor:"pointer",fontSize:13}}>Maybe later</button>
+      </div>
+    </div>
+  );
+}
+
+function PricingScreen({ plan, bonusHints, paid, onBack }) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  async function subscribe(id) {
+    if (busy) return;
+    setError(""); setBusy(id);
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess && sess.session ? sess.session.access_token : null;
+      if (!token) throw new Error("Your session has expired. Please sign in again.");
+      const res = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+        body: JSON.stringify({ plan: id })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.url) throw new Error(data.error || "Could not start checkout. Please try again.");
+      window.location.href = data.url;
+      return;
+    } catch (e) {
+      setError((e && e.message) || "Could not start checkout. Please try again.");
+    }
+    setBusy("");
+  }
+
+  return (
+    <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#E8E8F5",fontFamily:"system-ui,sans-serif"}}>
+      <div style={{maxWidth:720,margin:"0 auto",padding:"26px 20px"}}>
+        <button onClick={onBack} style={{background:"none",border:"none",color:"#55557A",cursor:"pointer",fontSize:14,padding:0,marginBottom:18}}>← Back</button>
+        <h1 style={{fontSize:28,fontWeight:900,margin:"0 0 6px",letterSpacing:-1}}>Choose your plan</h1>
+        <div style={{color:"#55557A",fontSize:14,marginBottom:20}}>
+          You are on the <b style={{color:"#E8E8F5"}}>{PLAN_NAMES[plan] || "Free"}</b> plan{bonusHints > 0 ? ` · ${bonusHints} bonus hints left` : ""}. Cancel any time.
+        </div>
+        {paid && (
+          <div style={{background:"#0A2318",color:"#4ADE80",borderRadius:10,padding:"10px 14px",fontSize:14,marginBottom:16}}>
+            Payment received! Your plan will update in a few seconds.
+          </div>
+        )}
+        {error && (
+          <div style={{background:"#2E0A0A",color:"#EF4444",borderRadius:10,padding:"10px 14px",fontSize:14,marginBottom:16}}>{error}</div>
+        )}
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))",gap:14}}>
+          {PLANS.map(p => {
+            const current = p.id === plan;
+            const lower = (PLAN_ORDER[p.id] || 0) < (PLAN_ORDER[plan] || 0);
+            return (
+              <div key={p.id} style={{background:"#1C1C2E",border:`2px solid ${current ? p.color : "#2E2E45"}`,borderRadius:18,padding:"20px 18px",display:"flex",flexDirection:"column"}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                  <div style={{fontWeight:800,fontSize:17,color:p.color}}>{p.name}</div>
+                  {p.badge && <div style={{fontSize:10,fontWeight:800,background:p.color,color:"#fff",borderRadius:99,padding:"2px 8px"}}>{p.badge}</div>}
+                </div>
+                <div style={{margin:"8px 0 14px"}}>
+                  <span style={{fontSize:30,fontWeight:900}}>{p.price}</span>
+                  {p.id !== "free" && <span style={{color:"#55557A",fontSize:13}}> / month</span>}
+                </div>
+                <ul style={{margin:"0 0 18px",paddingLeft:18,color:"#C0C0DC",fontSize:13,lineHeight:1.7,flex:1}}>
+                  {p.features.map(f => <li key={f}>{f}</li>)}
+                </ul>
+                {current ? (
+                  <div style={{textAlign:"center",color:p.color,fontWeight:700,fontSize:14}}>Current plan</div>
+                ) : p.id === "free" || lower ? null : p.soon ? (
+                  <div style={{textAlign:"center",color:"#55557A",fontWeight:700,fontSize:14}}>Coming soon</div>
+                ) : (
+                  <button onClick={()=>subscribe(p.id)} disabled={!!busy}
+                    style={{background:p.color,border:"none",borderRadius:12,padding:"12px",color:"#fff",fontWeight:800,fontSize:15,cursor:"pointer",opacity:busy?0.6:1}}>
+                    {busy === p.id ? "Opening checkout..." : `Get ${p.name}`}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div style={{textAlign:"center",color:"#33335A",fontSize:11,marginTop:20}}>
+          Payments are handled securely by Polar. Prices in USD; taxes may apply.
+        </div>
+      </div>
     </div>
   );
 }
@@ -471,7 +594,7 @@ function StatsScreen({ progress, username, plan, onBack, onLogout }) {
           </div>
           <div>
             <div style={{fontWeight:800,fontSize:17}}>@{username}</div>
-            <div style={{color:"#55557A",fontSize:13,marginTop:2}}>Level {level} · {progress.xp} XP total · {plan === "premium" ? "Premium" : "Free"} plan</div>
+            <div style={{color:"#55557A",fontSize:13,marginTop:2}}>Level {level} · {progress.xp} XP total · {(PLAN_NAMES[plan] || "Free")} plan</div>
           </div>
         </div>
 
@@ -583,6 +706,7 @@ function AppInner() {
   const [authReady, setAuthReady] = useState(false);
   const [progress, setProgress] = useState(null);
   const [view, setView]         = useState("home");
+  const [paid, setPaid]         = useState(false);
   const [bookKey, setBookKey]   = useState(null);
   const [chapter, setChapter]   = useState(null);
   const [section, setSection]   = useState(null);
@@ -615,7 +739,7 @@ function AppInner() {
       const prof = await loadProfile(session.user.id);
       setUserId(session.user.id);
       setUsername(prof.username || (session.user.email || "student").split("@")[0]);
-      setProfile({ role: prof.role, plan: prof.plan });
+      setProfile({ role: prof.role, plan: prof.plan, bonus_hints: prof.bonus_hints || 0 });
       setProgress(normalizeProgress(prof.progress));
     } catch (e) {
       console.error("Profile load failed:", e);
@@ -623,6 +747,21 @@ function AppInner() {
     }
     setAuthReady(true);
   }, [clearUser]);
+
+  useEffect(() => {
+    const open = () => setView("pricing");
+    window.addEventListener("nsm-open-pricing", open);
+    return () => window.removeEventListener("nsm-open-pricing", open);
+  }, []);
+
+  useEffect(() => {
+    if (!/checkout=success/.test(window.location.search)) return undefined;
+    window.history.replaceState({}, "", "/");
+    setPaid(true); setView("pricing");
+    let n = 0;
+    const iv = setInterval(() => { refreshSession(); n += 1; if (n >= 8) clearInterval(iv); }, 3000);
+    return () => clearInterval(iv);
+  }, [refreshSession]);
 
   useEffect(() => {
     refreshSession();
@@ -664,7 +803,11 @@ function AppInner() {
       setHintText(null); setShowHint(false); setShowSol(false); setShowReview(false);
       setQuestion(q); setView("question");
     } catch (e) {
-      alert((e && e.message) || "Could not generate a question. Please try again.");
+      if (e && e.code === "limit") {
+        window.dispatchEvent(new CustomEvent("nsm-limit", { detail: e.message }));
+      } else {
+        alert((e && e.message) || "Could not generate a question. Please try again.");
+      }
     }
     setLoading(false);
   }
@@ -703,8 +846,14 @@ function AppInner() {
   async function useHint() {
     const freeLeft = HINT_FREE - (progress.hintsUsedToday||0);
     if (freeLeft <= 0) {
-      if (progress.xp < HINT_COST) { alert("Not enough XP! Need 15 XP for a hint."); return; }
-      updateProgress(p => ({ ...p, xp: p.xp - HINT_COST, hintsUsedToday: p.hintsUsedToday+1 }));
+      if (profile && profile.bonus_hints > 0 && supabase) {
+        const { data: bh, error: bhErr } = await supabase.rpc("use_bonus_hint");
+        if (bhErr || !bh || !bh.ok) { alert("Could not use a bonus hint. Please try again."); return; }
+        setProfile(p => ({ ...p, bonus_hints: bh.left }));
+      } else {
+        if (progress.xp < HINT_COST) { alert("Not enough XP! Need 15 XP for a hint."); return; }
+        updateProgress(p => ({ ...p, xp: p.xp - HINT_COST, hintsUsedToday: p.hintsUsedToday+1 }));
+      }
     } else {
       updateProgress(p => ({ ...p, hintsUsedToday: p.hintsUsedToday+1 }));
     }
@@ -716,10 +865,12 @@ function AppInner() {
     return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#8888AA",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"system-ui"}}>Loading…</div>;
   }
   if (!supabase) {
-    return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#EF4444",display:"flex",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",fontFamily:"system-ui"}}>Supabase setup missing hai. Vercel mein REACT_APP_SUPABASE_URL aur REACT_APP_SUPABASE_PUBLISHABLE_KEY set karke redeploy karo.</div>;
+    return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#EF4444",display:"flex",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",fontFamily:"system-ui"}}>Supabase setup is missing. Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in Vercel, then redeploy.</div>;
   }
   if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
   if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
+
+  if (view === "pricing") return <PricingScreen plan={profile ? profile.plan : "free"} bonusHints={profile ? profile.bonus_hints : 0} paid={paid} onBack={()=>{setPaid(false);setView("home");}} />;
 
   const S = { fontFamily:"system-ui,-apple-system,sans-serif", minHeight:"100vh", background:"#0E0E1C", color:"#E8E8F5" };
 
@@ -732,10 +883,18 @@ function AppInner() {
             <div style={{fontSize:10,letterSpacing:4,color:"#55557A",textTransform:"uppercase",marginBottom:6}}>NSM 8th Ed.</div>
             <h1 style={{fontSize:26,fontWeight:900,margin:0,letterSpacing:-1}}>Cambridge O Level</h1>
           </div>
-          <button onClick={()=>setView("stats")}
-            style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:600}}>
-            @{username} 📊
-          </button>
+          <div style={{display:"flex",gap:8,alignItems:"center"}}>
+            {(!profile || profile.plan === "free" || profile.plan === "pro") && (
+              <button onClick={()=>setView("pricing")}
+                style={{background:"#3B82F6",border:"none",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#fff",fontSize:13,fontWeight:700}}>
+                ⭐ Upgrade
+              </button>
+            )}
+            <button onClick={()=>setView("stats")}
+              style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:600}}>
+              @{username} 📊
+            </button>
+          </div>
         </div>
 
         <div style={{background:"#1C1C2E",borderRadius:16,padding:"14px 18px",marginBottom:18,border:"1px solid #2E2E45",display:"flex",alignItems:"center",gap:14}}>
@@ -992,6 +1151,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AppInner />
+      <LimitModal />
     </ErrorBoundary>
   );
 }
