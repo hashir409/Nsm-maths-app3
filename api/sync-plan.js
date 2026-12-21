@@ -61,7 +61,7 @@ export default async function handler(req, res) {
     }
     if (!sr.ok) {
       console.error("Polar state failed:", sr.status, (await sr.text()).slice(0, 300));
-      return res.status(200).json({ plan: prof.plan, bonus_hints: prof.bonus_hints || 0, warning: "sync_failed" });
+      return res.status(200).json({ plan: prof.plan, bonus_hints: prof.bonus_hints || 0, warning: `polar_${sr.status}` });
     }
 
     const state = await sr.json();
