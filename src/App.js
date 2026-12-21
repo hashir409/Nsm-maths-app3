@@ -69,6 +69,18 @@ const SB_URL = process.env.REACT_APP_SUPABASE_URL;
 const SB_KEY = process.env.REACT_APP_SUPABASE_PUBLISHABLE_KEY;
 const supabase = SB_URL && SB_KEY ? createClient(SB_URL, SB_KEY) : null;
 
+async function syncPlan() {
+  if (!supabase) return null;
+  try {
+    const { data: sess } = await supabase.auth.getSession();
+    const token = sess && sess.session ? sess.session.access_token : null;
+    if (!token) return null;
+    const res = await fetch("/api/sync-plan", { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) { return null; }
+}
+
 async function loadProfile(userId) {
   const { data, error } = await supabase
     .from("profiles")
@@ -759,9 +771,21 @@ function AppInner() {
     window.history.replaceState({}, "", "/");
     setPaid(true); setView("pricing");
     let n = 0;
-    const iv = setInterval(() => { refreshSession(); n += 1; if (n >= 8) clearInterval(iv); }, 3000);
+    const iv = setInterval(async () => {
+      const r = await syncPlan();
+      if (r && r.plan) setProfile(p => (p ? { ...p, plan: r.plan, bonus_hints: r.bonus_hints || 0 } : p));
+      n += 1;
+      if (n >= 12 || (r && r.plan && r.plan !== "free")) clearInterval(iv);
+    }, 2500);
     return () => clearInterval(iv);
-  }, [refreshSession]);
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    syncPlan().then(r => {
+      if (r && r.plan) setProfile(p => (p ? { ...p, plan: r.plan, bonus_hints: r.bonus_hints || 0 } : p));
+    });
+  }, [userId]);
 
   useEffect(() => {
     refreshSession();
