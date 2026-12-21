@@ -40,6 +40,9 @@ export default async function handler(req, res) {
   const url = process.env.REACT_APP_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const polarToken = process.env.POLAR_ACCESS_TOKEN;
+  if (key && key.startsWith("sb_publishable")) {
+    return res.status(500).json({ error: "SUPABASE_SERVICE_ROLE_KEY must be the secret key, not the publishable key." });
+  }
   if (!key || !polarToken) return res.status(500).json({ error: "Server configuration is missing." });
 
   const uid = auth.user.id;
@@ -47,9 +50,13 @@ export default async function handler(req, res) {
 
   try {
     const pr = await fetch(`${url}/rest/v1/profiles?id=eq.${uid}&select=plan,bonus_hints,pro_bonus_granted`, { headers: sbHeaders(key) });
+    if (!pr.ok) {
+      console.error("Profile read failed:", pr.status, (await pr.text()).slice(0, 200));
+      return res.status(500).json({ error: `Database access failed (${pr.status}). Check SUPABASE_SERVICE_ROLE_KEY in Vercel.` });
+    }
     const rows = await pr.json();
     const prof = Array.isArray(rows) ? rows[0] : null;
-    if (!prof) return res.status(404).json({ error: "Profile not found." });
+    if (!prof) return res.status(404).json({ error: "Profile row not found for this user." });
 
     const sr = await fetch(`${base}/v1/customers/external/${uid}/state`, {
       headers: { Authorization: `Bearer ${polarToken}` },
