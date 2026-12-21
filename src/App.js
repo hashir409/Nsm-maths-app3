@@ -76,8 +76,9 @@ async function syncPlan() {
     const token = sess && sess.session ? sess.session.access_token : null;
     if (!token) return null;
     const res = await fetch("/api/sync-plan", { method: "POST", headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) return null;
-    return await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { error: data.error || `HTTP ${res.status}` };
+    return data;
   } catch (e) { return null; }
 }
 
@@ -319,9 +320,19 @@ function LimitModal() {
   );
 }
 
-function PricingScreen({ plan, bonusHints, paid, onBack }) {
+function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
   const [busy, setBusy] = useState("");
+  const [syncMsg, setSyncMsg] = useState("");
   const [error, setError] = useState("");
+
+  async function refreshPlan() {
+    setSyncMsg("Checking your subscription...");
+    const r = await onSync();
+    if (!r) setSyncMsg("Could not reach the server. Please try again.");
+    else if (r.error) setSyncMsg(`Error: ${r.error}`);
+    else if (r.warning) setSyncMsg(`Payment provider check failed (${r.warning}). Plan: ${PLAN_NAMES[r.plan] || r.plan}.`);
+    else setSyncMsg(`Plan: ${PLAN_NAMES[r.plan] || r.plan}${r.bonus_hints > 0 ? ` · ${r.bonus_hints} bonus hints` : ""}.`);
+  }
 
   async function subscribe(id) {
     if (busy) return;
@@ -352,6 +363,13 @@ function PricingScreen({ plan, bonusHints, paid, onBack }) {
         <h1 style={{fontSize:28,fontWeight:900,margin:"0 0 6px",letterSpacing:-1}}>Choose your plan</h1>
         <div style={{color:"#55557A",fontSize:14,marginBottom:20}}>
           You are on the <b style={{color:"#E8E8F5"}}>{PLAN_NAMES[plan] || "Free"}</b> plan{bonusHints > 0 ? ` · ${bonusHints} bonus hints left` : ""}. Cancel any time.
+        </div>
+        <div style={{marginBottom:16}}>
+          <button onClick={refreshPlan}
+            style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:10,padding:"8px 14px",color:"#E8E8F5",cursor:"pointer",fontSize:13,fontWeight:600}}>
+            Already paid? Refresh my plan
+          </button>
+          {syncMsg && <div style={{color:"#A0A0C0",fontSize:13,marginTop:8}}>{syncMsg}</div>}
         </div>
         {paid && (
           <div style={{background:"#0A2318",color:"#4ADE80",borderRadius:10,padding:"10px 14px",fontSize:14,marginBottom:16}}>
@@ -719,6 +737,11 @@ function AppInner() {
   const [progress, setProgress] = useState(null);
   const [view, setView]         = useState("home");
   const [paid, setPaid]         = useState(false);
+  const manualSync = useCallback(async () => {
+    const r = await syncPlan();
+    if (r && r.plan) setProfile(p => (p ? { ...p, plan: r.plan, bonus_hints: r.bonus_hints || 0 } : p));
+    return r;
+  }, []);
   const [bookKey, setBookKey]   = useState(null);
   const [chapter, setChapter]   = useState(null);
   const [section, setSection]   = useState(null);
@@ -894,7 +917,7 @@ function AppInner() {
   if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
   if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
 
-  if (view === "pricing") return <PricingScreen plan={profile ? profile.plan : "free"} bonusHints={profile ? profile.bonus_hints : 0} paid={paid} onBack={()=>{setPaid(false);setView("home");}} />;
+  if (view === "pricing") return <PricingScreen plan={profile ? profile.plan : "free"} bonusHints={profile ? profile.bonus_hints : 0} paid={paid} onSync={manualSync} onBack={()=>{setPaid(false);setView("home");}} />;
 
   const S = { fontFamily:"system-ui,-apple-system,sans-serif", minHeight:"100vh", background:"#0E0E1C", color:"#E8E8F5" };
 
