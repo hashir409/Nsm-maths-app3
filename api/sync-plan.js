@@ -43,6 +43,14 @@ export default async function handler(req, res) {
   if (key && key.startsWith("sb_publishable")) {
     return res.status(500).json({ error: "SUPABASE_SERVICE_ROLE_KEY must be the secret key, not the publishable key." });
   }
+  if (key && key.startsWith("eyJ")) {
+    try {
+      const role = JSON.parse(Buffer.from(key.split(".")[1], "base64").toString()).role;
+      if (role !== "service_role") {
+        return res.status(500).json({ error: `SUPABASE_SERVICE_ROLE_KEY holds the "${role}" key. Use the service_role / secret key.` });
+      }
+    } catch (e) {}
+  }
   if (!key || !polarToken) return res.status(500).json({ error: "Server configuration is missing." });
 
   const uid = auth.user.id;
@@ -51,8 +59,9 @@ export default async function handler(req, res) {
   try {
     const pr = await fetch(`${url}/rest/v1/profiles?id=eq.${uid}&select=plan,bonus_hints,pro_bonus_granted`, { headers: sbHeaders(key) });
     if (!pr.ok) {
-      console.error("Profile read failed:", pr.status, (await pr.text()).slice(0, 200));
-      return res.status(500).json({ error: `Database access failed (${pr.status}). Check SUPABASE_SERVICE_ROLE_KEY in Vercel.` });
+      const body = (await pr.text()).slice(0, 200);
+      console.error("Profile read failed:", pr.status, body);
+      return res.status(500).json({ error: `Database access failed (${pr.status}): ${body}` });
     }
     const rows = await pr.json();
     const prof = Array.isArray(rows) ? rows[0] : null;
