@@ -287,9 +287,9 @@ const PLANS = [
   { id: "free", name: "Free", price: "$0", color: "#55557A",
     features: ["5 questions per day", "3 free hints per day (extra hint = 15 XP)", "Includes ads"] },
   { id: "pro", name: "Pro", price: "$7.99", color: "#3B82F6",
-    features: ["15 questions per day", "3 hints per day + 20 bonus hints (one time)", "Quiz generator for 1 chapter (coming soon)", "Includes ads"] },
+    features: ["15 questions per day", "3 hints per day + 20 bonus hints (one time)", "AI quiz generator (15 quizzes per month)", "Includes ads"] },
   { id: "plus", name: "Plus", price: "$12.99", color: "#A855F7", badge: "Best value",
-    features: ["Everything in Pro", "25 questions per day", "See the right step", "AI teacher explains the method and every step (coming soon)", "No ads"] },
+    features: ["Everything in Pro", "25 questions per day", "See the right step", "AI teacher explains the method and every step", "No ads"] },
   { id: "live", name: "Live Class", price: "$39.99", color: "#F59E0B", soon: true,
     features: ["Everything in Plus", "Live classes with an approved teacher", "Teacher tracks your progress"] },
 ];
@@ -926,6 +926,115 @@ function QuizHistory() {
   );
 }
 
+function TeacherPanel({ question, plan, onClose }) {
+  const allowed = plan === "plus" || plan === "live";
+  const [text, setText]   = useState("");
+  const [chat, setChat]   = useState([]);
+  const [msg, setMsg]     = useState("");
+  const [busy, setBusy]   = useState(false);
+  const [err, setErr]     = useState("");
+
+  async function ask(message, history) {
+    const { data: sess } = await supabase.auth.getSession();
+    const token = sess && sess.session ? sess.session.access_token : null;
+    if (!token) throw new Error("Your session has expired. Please sign in again.");
+    const res = await fetch("/api/teacher", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        question: question.question,
+        parts: question.hasParts ? question.parts : [],
+        steps: question.steps.map(s => ({ label: s.label, task: s.task, answer: s.answer })),
+        fullSolution: question.fullSolution,
+        message, history
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Teacher request failed (HTTP ${res.status}).`);
+    return cleanMath(data.text || "");
+  }
+
+  async function explain() {
+    setBusy(true); setErr("");
+    try { setText(await ask("", [])); }
+    catch (e) { setErr(e.message || "Could not reach the AI teacher."); }
+    setBusy(false);
+  }
+
+  async function followUp() {
+    const m = msg.trim();
+    if (!m || busy) return;
+    const history = [{ role: "teacher", text }, ...chat].slice(-6);
+    setChat(c => [...c, { role: "student", text: m }]);
+    setMsg(""); setBusy(true); setErr("");
+    try {
+      const a = await ask(m, history);
+      setChat(c => [...c, { role: "teacher", text: a }]);
+    } catch (e) { setErr(e.message || "Could not reach the AI teacher."); }
+    setBusy(false);
+  }
+
+  useEffect(() => {
+    if (allowed) explain();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const bubble = { borderRadius:14, padding:"12px 14px", marginBottom:10, fontSize:14, lineHeight:1.7, whiteSpace:"pre-wrap" };
+
+  return (
+    <div style={{position:"fixed",inset:0,background:"#0E0E1Cf5",zIndex:250,overflowY:"auto",padding:"20px 16px"}}>
+      <div style={{maxWidth:680,margin:"0 auto",paddingBottom:40}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div style={{fontSize:18,fontWeight:900,color:"#E8E8F5"}}>🎓 AI Teacher</div>
+          <button onClick={onClose} style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:10,padding:"6px 14px",color:"#E8E8F5",cursor:"pointer",fontWeight:700}}>Close</button>
+        </div>
+
+        {!allowed && (
+          <div style={{...bubble,background:"#1C1C2E",border:"1px solid #2E2E45",color:"#E8E8F5"}}>
+            <div style={{fontWeight:800,marginBottom:6}}>🔒 Plus feature</div>
+            <div style={{color:"#A0A0C0",marginBottom:12}}>The AI Teacher explains the method and every step of each question. It is included in the Plus plan.</div>
+            <button onClick={()=>{ onClose(); window.dispatchEvent(new Event("nsm-open-pricing")); }}
+              style={{background:"#A855F7",border:"none",borderRadius:12,padding:"11px 18px",color:"#fff",fontWeight:800,cursor:"pointer"}}>See plans</button>
+          </div>
+        )}
+
+        {allowed && (
+          <div>
+            <div style={{...bubble,background:"#1C1C2E",border:"1px solid #2E2E45",color:"#C8C8E5"}}>{question.question}</div>
+            {busy && !text && <div style={{...bubble,background:"#1E1A2E",border:"1px solid #A855F7",color:"#A0A0C0"}}>Your teacher is preparing the explanation…</div>}
+            {text && <div style={{...bubble,background:"#1E1A2E",border:"1px solid #A855F7",color:"#E8E8F5"}}>{text}</div>}
+            {chat.map((c, i) => (
+              <div key={i} style={{...bubble,
+                background:c.role==="teacher"?"#1E1A2E":"#12121F",
+                border:`1px solid ${c.role==="teacher"?"#A855F7":"#2E2E45"}`,
+                color:"#E8E8F5",marginLeft:c.role==="student"?30:0,marginRight:c.role==="teacher"?30:0}}>
+                <div style={{fontSize:11,fontWeight:800,color:c.role==="teacher"?"#C084FC":"#8888AA",marginBottom:4}}>{c.role==="teacher"?"Teacher":"You"}</div>
+                {c.text}
+              </div>
+            ))}
+            {busy && text && <div style={{color:"#8888AA",fontSize:13,marginBottom:10}}>Teacher is typing…</div>}
+            {err && (
+              <div style={{color:"#EF4444",fontSize:13,marginBottom:10}}>
+                {err} {!text && <button onClick={explain} style={{background:"none",border:"none",color:"#3B82F6",cursor:"pointer",fontWeight:700}}>Try again</button>}
+              </div>
+            )}
+            {text && (
+              <div style={{display:"flex",gap:8}}>
+                <input value={msg} maxLength={500} onChange={e=>setMsg(e.target.value)}
+                  onKeyDown={e=>e.key==="Enter"&&followUp()}
+                  placeholder="Ask the teacher a question about this…"
+                  style={{flex:1,background:"#12121F",border:"1px solid #3A3A55",borderRadius:10,padding:"11px 14px",color:"#E8E8F5",fontSize:14,outline:"none"}} />
+                <button onClick={followUp} disabled={busy||!msg.trim()}
+                  style={{background:"#A855F7",border:"none",borderRadius:10,padding:"11px 18px",color:"#fff",fontWeight:800,cursor:"pointer",opacity:busy||!msg.trim()?0.5:1}}>Ask</button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AppInner() {
   const [username, setUsername] = useState(null);
   const [userId, setUserId]     = useState(null);
@@ -955,6 +1064,7 @@ function AppInner() {
   const [xpToast, setXpToast]   = useState(null);
   const inputRef = useRef(null);
   const [showReview, setShowReview] = useState(false);
+  const [showTeacher, setShowTeacher] = useState(false);
 
   CURRENT_PLAN = profile && profile.plan ? profile.plan : "free";
 
@@ -1044,7 +1154,7 @@ function AppInner() {
       }
       saveRecent(memKey, q.question);
       setStep(0); setInput(""); setResults([]);
-      setHintText(null); setShowHint(false); setShowSol(false); setShowReview(false);
+      setHintText(null); setShowHint(false); setShowSol(false); setShowReview(false); setShowTeacher(false);
       setQuestion(q); setView("question");
     } catch (e) {
       if (e && e.code === "limit") {
@@ -1338,10 +1448,15 @@ function AppInner() {
           <AdBanner/>
         </div>
 
+        <button onClick={()=>setShowTeacher(true)}
+          style={{position:"fixed",left:16,bottom:68,zIndex:150,background:"#1C1C2E",border:"1.5px solid #A855F7",borderRadius:12,padding:"10px 14px",color:"#D8B4FE",fontWeight:700,fontSize:13,cursor:"pointer"}}>
+          🎓 AI Teacher
+        </button>
         <button onClick={()=>setShowReview(true)}
           style={{position:"fixed",left:16,bottom:16,zIndex:150,background:"#1C1C2E",border:"1.5px solid #3B82F6",borderRadius:12,padding:"10px 14px",color:"#93C5FD",fontWeight:700,fontSize:13,cursor:"pointer"}}>
           📋 Show right steps
         </button>
+        {showTeacher && <TeacherPanel question={question} plan={profile ? profile.plan : "free"} onClose={()=>setShowTeacher(false)} />}
         {showReview && <ReviewPanel question={question} attempts={attempts} onClose={()=>setShowReview(false)} />}
         {loading && (
           <div style={{position:"fixed",inset:0,background:"#0E0E1Cee",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:16,zIndex:300}}>
