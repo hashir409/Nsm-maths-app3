@@ -1104,7 +1104,7 @@ function AppInner() {
                   {showSol?"Hide solution":"Show full solution"}
                 </button>
                 <button onClick={useHint} style={{background:"none",border:"none",color:freeLeft>0?"#F59E0B":"#EF4444",fontSize:12,cursor:"pointer",padding:0,fontWeight:600}}>
-                  💡 {freeLeft>0?`Hint (${freeLeft} free)`:"Hint (−10XP)"}
+                  💡 {freeLeft>0?`Hint (${freeLeft} free)`:(profile && profile.bonus_hints>0 ? `Hint (${profile.bonus_hints} bonus left)` : `Hint (−${HINT_COST} XP)`)}
                 </button>
               </div>
             </div>
