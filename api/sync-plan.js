@@ -110,8 +110,10 @@ export default async function handler(req, res) {
         body: JSON.stringify(patch)
       });
       if (!ur.ok) {
-        console.error("Profile update failed:", ur.status);
-        return res.status(500).json({ error: "Could not update your plan. Please try again." });
+        
+        const ub = (await ur.text()).slice(0, 250);
+        console.error("Profile update failed:", ur.status, ub);
+        return res.status(500).json({ error: `Plan update failed (${ur.status}): ${ub}` });
       }
     }
 
