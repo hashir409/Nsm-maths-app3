@@ -341,6 +341,19 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
       const { data: sess } = await supabase.auth.getSession();
       const token = sess && sess.session ? sess.session.access_token : null;
       if (!token) throw new Error("Your session has expired. Please sign in again.");
+      if (plan === "pro" && id === "plus") {
+        const up = await fetch("/api/change-plan", { method: "POST", headers: { "Authorization": `Bearer ${token}` } });
+        const upData = await up.json().catch(() => ({}));
+        if (!up.ok) throw new Error(upData.error || "Could not upgrade your plan. Please try again.");
+        setSyncMsg("Upgrading to Plus…");
+        for (let k = 0; k < 6; k++) {
+          const r = await onSync();
+          if (r && r.plan === "plus") { setSyncMsg("You are now on Plus."); break; }
+          await new Promise(ok => setTimeout(ok, 2000));
+        }
+        setBusy("");
+        return;
+      }
       const res = await fetch("/api/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
