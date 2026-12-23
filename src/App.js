@@ -345,12 +345,15 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
         const up = await fetch("/api/change-plan", { method: "POST", headers: { "Authorization": `Bearer ${token}` } });
         const upData = await up.json().catch(() => ({}));
         if (!up.ok) throw new Error(upData.error || "Could not upgrade your plan. Please try again.");
-        setSyncMsg("Upgrading to Plus…");
+        setSyncMsg("Upgrade sent to Polar. Waiting for your plan to update…");
+        let last = null, done = false;
         for (let k = 0; k < 6; k++) {
-          const r = await onSync();
-          if (r && r.plan === "plus") { setSyncMsg("You are now on Plus."); break; }
+          last = await onSync();
+          if (last && last.plan === "plus") { done = true; break; }
           await new Promise(ok => setTimeout(ok, 2000));
         }
+        if (done) setSyncMsg("You are now on Plus.");
+        else setSyncMsg(`Polar accepted the upgrade, but your plan is still ${PLAN_NAMES[(last && last.plan)] || "unknown"}. ${last && last.error ? "Error: " + last.error : last && last.warning ? "Sync problem: " + last.warning : ""}`);
         setBusy("");
         return;
       }
@@ -382,7 +385,6 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
             style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:10,padding:"8px 14px",color:"#E8E8F5",cursor:"pointer",fontSize:13,fontWeight:600}}>
             Already paid? Refresh my plan
           </button>
-          {syncMsg && <div style={{color:"#A0A0C0",fontSize:13,marginTop:8}}>{syncMsg}</div>}
         </div>
         {paid && (
           <div style={{background:"#0A2318",color:"#4ADE80",borderRadius:10,padding:"10px 14px",fontSize:14,marginBottom:16}}>
@@ -392,6 +394,7 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
         {error && (
           <div style={{background:"#2E0A0A",color:"#EF4444",borderRadius:10,padding:"10px 14px",fontSize:14,marginBottom:16}}>{error}</div>
         )}
+        {syncMsg && <div style={{background:"#1E1A2E",border:"1px solid #A855F7",color:"#E8E8F5",borderRadius:10,padding:"10px 14px",fontSize:14,marginBottom:16}}>{syncMsg}</div>}
         <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))",gap:14}}>
           {PLANS.map(p => {
             const current = p.id === plan;
@@ -416,7 +419,7 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
                 ) : (
                   <button onClick={()=>subscribe(p.id)} disabled={!!busy}
                     style={{background:p.color,border:"none",borderRadius:12,padding:"12px",color:"#fff",fontWeight:800,fontSize:15,cursor:"pointer",opacity:busy?0.6:1}}>
-                    {busy === p.id ? "Opening checkout..." : `Get ${p.name}`}
+                    {busy === p.id ? (plan === "pro" && p.id === "plus" ? "Upgrading..." : "Opening checkout...") : (plan === "pro" && p.id === "plus" ? "Upgrade to Plus" : `Get ${p.name}`)}
                   </button>
                 )}
               </div>
