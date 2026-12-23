@@ -949,6 +949,7 @@ function TeacherPanel({ question, plan, onClose }) {
   const [msg, setMsg]     = useState("");
   const [busy, setBusy]   = useState(false);
   const [err, setErr]     = useState("");
+  const [usage, setUsage] = useState(null);
 
   async function ask(message, history) {
     const { data: sess } = await supabase.auth.getSession();
@@ -966,6 +967,7 @@ function TeacherPanel({ question, plan, onClose }) {
       })
     });
     const data = await res.json().catch(() => ({}));
+    if (data.used != null) setUsage({ used: data.used, limit: data.limit });
     if (!res.ok) throw new Error(data.error || `Teacher request failed (HTTP ${res.status}).`);
     return cleanMath(data.text || "");
   }
@@ -1001,7 +1003,10 @@ function TeacherPanel({ question, plan, onClose }) {
     <div style={{position:"fixed",inset:0,background:"#0E0E1Cf5",zIndex:250,overflowY:"auto",padding:"20px 16px"}}>
       <div style={{maxWidth:680,margin:"0 auto",paddingBottom:40}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
-          <div style={{fontSize:18,fontWeight:900,color:"#E8E8F5"}}>🎓 AI Teacher</div>
+          <div>
+            <div style={{fontSize:18,fontWeight:900,color:"#E8E8F5"}}>🎓 AI Teacher</div>
+            {usage && <div style={{fontSize:12,color:"#C084FC",marginTop:2}}>Chats today: {usage.used} / {usage.limit}</div>}
+          </div>
           <button onClick={onClose} style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:10,padding:"6px 14px",color:"#E8E8F5",cursor:"pointer",fontWeight:700}}>Close</button>
         </div>
 
