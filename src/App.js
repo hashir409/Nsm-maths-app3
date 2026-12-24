@@ -2147,7 +2147,7 @@ class ErrorBoundary extends React.Component {
 
 
 const SITE_NAME = "NSM Maths";
-const SUPPORT_EMAIL = "support@yourdomain.com"; // TODO: replace with your real support email
+const SUPPORT_EMAIL = "hafizsmhashir228@gmail.com";
 const LEGAL_UPDATED = "24 December 2026";
 
 const LEGAL_DOCS = {
