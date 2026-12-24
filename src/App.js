@@ -1866,10 +1866,7 @@ function AppInner() {
               🧠 AI Quiz
             </button>
             {(LIVE_ENABLED || (profile && (profile.role === "teacher" || profile.role === "admin"))) && (
-              <button onClick={()=>setView("live")}
-                style={{background:"#1C1C2E",border:"1px solid #22C55E",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
-                🎥 Live
-              </button>
+             
             )}
             {(!profile || profile.plan === "free" || profile.plan === "pro") && (
               <button onClick={()=>setView("pricing")}
