@@ -239,11 +239,16 @@ export default async function handler(req, res) {
     const action = b.action;
 
     if (action === "overview") {
-            const p = await profileOf(uid);
+                 const p = await profileOf(uid);
       const isTeacher = !!(p && p.role === "teacher");
       const asTeacher = isTeacher && b.as !== "student";
       const out = await overview(uid, asTeacher ? "teacher" : "student");
-      return res.status(200).json({ ...out, can_teach: isTeacher });
+      const meta = auth.user.user_metadata || {};
+      return res.status(200).json({
+        ...out,
+        can_teach: isTeacher,
+        teacher_pending: !isTeacher && meta.account_type === "teacher"
+      });
     }
 
     if (action === "create_group") {
