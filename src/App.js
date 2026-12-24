@@ -4,6 +4,7 @@ import DailyIframe from "@daily-co/daily-js";
 
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const XP_MAP = { Easy: 5, Medium: 10, Hard: 15 };
+const LIVE_ENABLED = false; // set to true when Live Classes launch to all students
 const HINT_FREE = 3;
 const HINT_COST = 15;
 const DC = { Easy: "#22C55E", Medium: "#F59E0B", Hard: "#EF4444" };
@@ -446,7 +447,6 @@ function AuthScreen({ onAuthed }) {
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [accountType, setAccountType] = useState("student");
-  const [adult, setAdult] = useState(false);
 
   async function handle() {
     if (loading) return;
@@ -459,17 +459,13 @@ function AuthScreen({ onAuthed }) {
       setError("Username must be 3-20 characters: only a-z, 0-9 and _.");
       return;
     }
-    if (mode === "signup" && !adult) {
-      setError("You must confirm that you are 18 years old or older to create an account.");
-      return;
-    }
     setLoading(true);
     try {
       if (mode === "signup") {
         const { data, error: err } = await supabase.auth.signUp({
           email: em,
           password,
-          options: { data: { username: un, account_type: accountType, adult_confirmed: true } }
+          options: { data: { username: un, account_type: accountType } }
         });
         if (err) throw err;
         if (data.user && data.user.identities && data.user.identities.length === 0) {
@@ -562,12 +558,6 @@ function AuthScreen({ onAuthed }) {
             </button>
           </div>
 
-          {mode === "signup" && (
-            <label style={{display:"flex",alignItems:"flex-start",gap:8,fontSize:13,color:"#A0A0C0",marginBottom:14,cursor:"pointer",lineHeight:1.4}}>
-              <input type="checkbox" checked={adult} onChange={e=>setAdult(e.target.checked)} style={{marginTop:3}} />
-              <span>I confirm that I am 18 years old or older.</span>
-            </label>
-          )}
 
           {error && <div style={{color:"#EF4444",fontSize:13,marginBottom:12,background:"#2E0A0A",padding:"8px 12px",borderRadius:8}}>{error}</div>}
           {info && <div style={{color:"#4ADE80",fontSize:13,marginBottom:12,background:"#0A2318",padding:"8px 12px",borderRadius:8}}>{info}</div>}
@@ -576,6 +566,11 @@ function AuthScreen({ onAuthed }) {
             style={{width:"100%",background:"#3B82F6",border:"none",borderRadius:12,padding:"14px",color:"#fff",fontWeight:800,fontSize:16,cursor:"pointer",opacity:loading?0.6:1}}>
             {loading ? "..." : mode === "login" ? "Sign In →" : "Create Account →"}
           </button>
+          {mode === "signup" && (
+            <div style={{textAlign:"center",fontSize:12,color:"#55557A",marginTop:12,lineHeight:1.5}}>
+              By creating an account you agree to our <a href="/terms" target="_blank" rel="noreferrer" style={{color:"#3B82F6"}}>Terms</a> and <a href="/privacy" target="_blank" rel="noreferrer" style={{color:"#3B82F6"}}>Privacy Policy</a>.
+            </div>
+          )}
 
           <div style={{textAlign:"center",marginTop:20,fontSize:13,color:"#55557A"}}>
             {mode==="login" ? "No account? " : "Already have one? "}
@@ -589,6 +584,10 @@ function AuthScreen({ onAuthed }) {
         <AdBanner />
         <div style={{textAlign:"center",color:"#33335A",fontSize:11,marginTop:16}}>
           Your progress is saved to your account.
+        </div>
+        <div style={{textAlign:"center",fontSize:12,marginTop:10}}>
+          <a href="/privacy" style={{color:"#55557A",marginRight:14}}>Privacy Policy</a>
+          <a href="/terms" style={{color:"#55557A"}}>Terms</a>
         </div>
       </div>
     </div>
@@ -655,6 +654,60 @@ function DiffPicker({ val, onChange }) {
   );
 }
 
+function ProfileSettings({ plan, progress, onLogout }) {
+  const KEY = "nsm_notif_prefs";
+  const [prefs, setPrefs] = useState(() => {
+    try { return { study: true, classes: true, news: false, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; }
+    catch (e) { return { study: true, classes: true, news: false }; }
+  });
+  function toggle(k) {
+    setPrefs(p => { const n = { ...p, [k]: !p[k] }; try { localStorage.setItem(KEY, JSON.stringify(n)); } catch (e) {} return n; });
+  }
+  const ts = progress.totalSolved || {};
+  const solved = (ts.Easy || 0) + (ts.Medium || 0) + (ts.Hard || 0);
+  const hintsLeft = Math.max(0, HINT_FREE - (progress.hintsUsedToday || 0));
+  const card = { background: "#1C1C2E", borderRadius: 18, padding: "20px", marginTop: 14, border: "1px solid #2E2E45" };
+  const head = { fontSize: 13, color: "#55557A", marginBottom: 12, fontWeight: 700 };
+  const row = { display: "flex", justifyContent: "space-between", alignItems: "center", padding: "9px 0", borderBottom: "1px solid #2A2A3E", fontSize: 14 };
+  const notif = [["study", "Daily study reminder"], ["classes", "Live class reminders"], ["news", "Product updates"]];
+  return (
+    <div>
+      <div style={card}>
+        <div style={head}>My Usage</div>
+        <div style={row}><span>Current plan</span><b>{PLAN_NAMES[plan] || "Free"}</b></div>
+        <div style={row}><span>Questions solved</span><b>{solved}</b></div>
+        <div style={row}><span>Total XP</span><b>{progress.xp}</b></div>
+        <div style={{ ...row, borderBottom: "none" }}><span>Free hints left today</span><b>{hintsLeft} / {HINT_FREE}</b></div>
+      </div>
+
+      <div style={card}>
+        <div style={head}>Notifications</div>
+        {notif.map(([k, label], idx) => (
+          <div key={k} style={{ ...row, borderBottom: idx === notif.length - 1 ? "none" : row.borderBottom }}>
+            <span>{label}</span>
+            <button onClick={() => toggle(k)} aria-pressed={prefs[k]}
+              style={{ width: 46, height: 26, borderRadius: 99, border: "none", cursor: "pointer", position: "relative", background: prefs[k] ? "#3B82F6" : "#2E2E45" }}>
+              <span style={{ position: "absolute", top: 3, left: prefs[k] ? 23 : 3, width: 20, height: 20, borderRadius: 99, background: "#fff", transition: "left 0.15s" }} />
+            </button>
+          </div>
+        ))}
+        <div style={{ fontSize: 11, color: "#55557A", marginTop: 10 }}>Preferences are saved on this device.</div>
+      </div>
+
+      <div style={card}>
+        <div style={head}>Legal</div>
+        <a href="/privacy" style={{ ...row, color: "#E8E8F5", textDecoration: "none" }}><span>Privacy Policy</span><span>›</span></a>
+        <a href="/terms" style={{ ...row, color: "#E8E8F5", textDecoration: "none", borderBottom: "none" }}><span>Terms of Service</span><span>›</span></a>
+      </div>
+
+      <button onClick={onLogout}
+        style={{ width: "100%", marginTop: 14, marginBottom: 10, background: "#2E0A0A", border: "1px solid #7F1D1D", borderRadius: 12, padding: "14px", color: "#EF4444", cursor: "pointer", fontSize: 15, fontWeight: 800 }}>
+        Sign Out
+      </button>
+    </div>
+  );
+}
+
 function StatsScreen({ progress, username, plan, onBack, onLogout }) {
   const { level, current, next } = xpToLevel(progress.xp);
   const ts = progress.totalSolved;
@@ -663,7 +716,6 @@ function StatsScreen({ progress, username, plan, onBack, onLogout }) {
       <div style={{maxWidth:600,margin:"0 auto",padding:"26px 20px"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:28}}>
           <button onClick={onBack} style={{background:"none",border:"none",color:"#55557A",cursor:"pointer",fontSize:14,padding:0}}>← Back</button>
-          <button onClick={onLogout} style={{background:"#2E0A0A",border:"1px solid #7F1D1D",borderRadius:10,padding:"6px 14px",color:"#EF4444",cursor:"pointer",fontSize:13,fontWeight:600}}>Sign Out</button>
         </div>
 
         <div style={{background:"#1C1C2E",borderRadius:18,padding:"20px",marginBottom:14,border:"1px solid #2E2E45",display:"flex",alignItems:"center",gap:14}}>
@@ -721,6 +773,7 @@ function StatsScreen({ progress, username, plan, onBack, onLogout }) {
           </div>
         </div>
         <AdBanner />
+        <ProfileSettings plan={plan} progress={progress} onLogout={onLogout} />
       </div>
     </div>
   );
@@ -1122,6 +1175,8 @@ function toLocalInput(iso) {
 
 function LiveDashboard({ username, onBack, onOpen }) {
   const [asRole, setAsRole] = useState(() => localStorage.getItem("nsm_live_as") || "teacher");
+  const [suggest, setSuggest] = useState({ gid: null, list: [] });
+  const sTimer = useRef(null);
   const [data, setData]     = useState(null);
   const [err, setErr]       = useState("");
   const [msg, setMsg]       = useState("");
@@ -1332,9 +1387,27 @@ function LiveDashboard({ username, onBack, onOpen }) {
               {members.length === 0 && <span style={{ color: "#55557A", fontSize: 12 }}>No students yet.</span>}
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <input style={input} placeholder="Student username" value={addName[g.id] || ""} onChange={e => setAddName(a => ({ ...a, [g.id]: e.target.value }))} />
+              <input style={input} placeholder="Search student username" value={addName[g.id] || ""}
+                onChange={e => {
+                  const v = e.target.value;
+                  setAddName(a => ({ ...a, [g.id]: v }));
+                  clearTimeout(sTimer.current);
+                  if (v.trim().length < 2) { setSuggest({ gid: g.id, list: [] }); return; }
+                  sTimer.current = setTimeout(async () => {
+                    try { const r = await liveApi({ action: "search_students", q: v }); setSuggest({ gid: g.id, list: r.users || [] }); }
+                    catch (er) { /* ignore */ }
+                  }, 300);
+                }} />
               <button style={btn()} onClick={async () => { if (await run({ action: "add_student", group_id: g.id, username: addName[g.id] || "" }, "Student added.")) setAddName(a => ({ ...a, [g.id]: "" })); }}>Add</button>
             </div>
+            {suggest.gid === g.id && suggest.list.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                {suggest.list.map(u => (
+                  <button key={u} onClick={() => { setAddName(a => ({ ...a, [g.id]: u })); setSuggest({ gid: null, list: [] }); }}
+                    style={{ background: "#12121F", border: "1px solid #3B82F6", color: "#E8E8F5", borderRadius: 99, padding: "4px 12px", fontSize: 12, cursor: "pointer" }}>@{u}</button>
+                ))}
+              </div>
+            )}
           </div>
         );
       })}
@@ -1792,10 +1865,12 @@ function AppInner() {
               style={{background:"#1C1C2E",border:"1px solid #3B82F6",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
               🧠 AI Quiz
             </button>
-            <button onClick={()=>setView("live")}
-              style={{background:"#1C1C2E",border:"1px solid #22C55E",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
-              🎥 Live
-            </button>
+            {(LIVE_ENABLED || (profile && (profile.role === "teacher" || profile.role === "admin"))) && (
+              <button onClick={()=>setView("live")}
+                style={{background:"#1C1C2E",border:"1px solid #22C55E",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
+                🎥 Live
+              </button>
+            )}
             {(!profile || profile.plan === "free" || profile.plan === "pro") && (
               <button onClick={()=>setView("pricing")}
                 style={{background:"#3B82F6",border:"none",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#fff",fontSize:13,fontWeight:700}}>
@@ -2070,7 +2145,77 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+
+const SITE_NAME = "NSM Maths";
+const SUPPORT_EMAIL = "support@yourdomain.com"; // TODO: replace with your real support email
+const LEGAL_UPDATED = "24 December 2026";
+
+const LEGAL_DOCS = {
+  privacy: {
+    title: "Privacy Policy",
+    sections: [
+      ["Who we are", `${SITE_NAME} is an online practice platform for Cambridge O Level Mathematics. This policy explains what personal information we collect, why we collect it and the choices you have. Contact: ${SUPPORT_EMAIL}.`],
+      ["Information we collect", "Account details (email address, username and a password that is stored in hashed form by our authentication provider); learning data (questions attempted, quiz results, XP, streaks, plan and usage counters); the text you type into AI features such as the AI Teacher and AI Quiz; payment status for paid plans (we do not receive or store your card number); and basic technical data such as device, browser and IP address that our hosting and security providers process."],
+      ["How we use it", "To create and secure your account, provide questions, quizzes and progress tracking, enforce plan limits, process subscriptions, answer support requests, prevent abuse and improve the service."],
+      ["Service providers", "We use trusted providers to run the service: Supabase (authentication and database), Vercel (hosting), Polar (payments, acting as merchant of record), a third-party AI provider (to generate AI answers and quizzes from the text you submit), and Google (advertising on free plans, where shown). Live classes, when available, use Daily for video. These providers process data only to deliver their service to us and under their own privacy terms."],
+      ["Advertising and cookies", "Free plans may show ads served by Google. Google and its partners may use cookies or similar technologies to serve and measure ads. We do not use ads to personalise content for minors. We also use local storage in your browser to keep you signed in and remember preferences."],
+      ["AI features", "Text you send to the AI Teacher or AI Quiz is sent to our AI provider to produce a response. Please do not enter personal, sensitive or confidential information. AI answers can be wrong, so check important results with your textbook or teacher."],
+      ["Children and age", `${SITE_NAME} is made for students. If you are a minor, please use it with the knowledge and permission of your parent or guardian. If you are a parent and want your child's account or data deleted, contact ${SUPPORT_EMAIL} and we will delete it.`],
+      ["Retention and deletion", `We keep your data while your account is active. You can ask us to delete your account and associated data at any time by emailing ${SUPPORT_EMAIL}. We may keep limited records where required for payments, tax, fraud prevention or legal reasons.`],
+      ["Your rights", "Depending on where you live, you may have the right to access, correct, export or delete your personal data, and to object to or restrict some processing. Email us to exercise these rights."],
+      ["Security", "We use industry-standard protections, including encrypted connections and access controls. No online service is completely secure, so please use a strong, unique password."],
+      ["Changes", "We may update this policy. The date at the top shows the latest version. Significant changes will be announced in the app or by email."],
+    ],
+  },
+  terms: {
+    title: "Terms of Service",
+    sections: [
+      ["Acceptance", `By creating an account or using ${SITE_NAME} you agree to these Terms and to our Privacy Policy. If you do not agree, please do not use the service.`],
+      ["Eligibility", "If you are a minor, you may use the service only with the permission of your parent or guardian, who accepts these Terms on your behalf. Teacher accounts require approval by us before they are activated."],
+      ["Your account", "Keep your password secret and provide accurate information. You are responsible for activity on your account. One person should not share an account with others."],
+      ["Plans and payments", "Free, Pro, Plus and Live plans have different features and limits, shown on the Plans page. Paid plans are billed by our payment provider, Polar, on a recurring basis until cancelled. You can cancel at any time and keep access until the end of the paid period. Prices and features may change with notice. Refunds are described in the Refund section below."],
+      ["Refunds", `If something went wrong with a purchase, contact ${SUPPORT_EMAIL} within 7 days of the charge and we will review the request in good faith. Where local consumer law gives you additional rights, those rights are not affected.`],
+      ["Acceptable use", "Do not misuse the service: no attempts to break, overload or reverse-engineer it, no automated scraping, no sharing paid content publicly, no abusive, unlawful or harmful content, and no impersonation. In live classes, behave respectfully and do not record or share sessions without permission from the teacher and participants."],
+      ["Educational content and AI", "Questions, solutions, hints and AI responses are study aids. They may contain mistakes and do not guarantee any exam result. We provide the service independently and are not affiliated with, endorsed by or sponsored by Cambridge University Press & Assessment, Cambridge International Education or any textbook publisher. All trademarks belong to their owners."],
+      ["Live classes", "Live classes are run by teachers who are independent of us unless stated otherwise. Each class allows one teacher and a limited number of students. We may remove users who break these Terms from a class."],
+      ["Intellectual property", `The ${SITE_NAME} app, design and original content belong to us or our licensors. You get a personal, non-transferable licence to use the service for your own study.`],
+      ["Suspension and termination", "We may suspend or close accounts that break these Terms or put the service or other users at risk. You may stop using the service and delete your account at any time."],
+      ["Disclaimer and liability", "The service is provided \"as is\" and may be unavailable from time to time. To the extent permitted by law, we are not liable for indirect or consequential losses, and our total liability for any claim is limited to the amount you paid us in the 12 months before the claim."],
+      ["Changes and contact", `We may update these Terms; continued use after changes means you accept them. Questions: ${SUPPORT_EMAIL}.`],
+    ],
+  },
+};
+
+function LegalPage({ kind }) {
+  const doc = LEGAL_DOCS[kind];
+  const other = kind === "privacy" ? "terms" : "privacy";
+  return (
+    <div style={{ minHeight: "100vh", background: "#0E0E1C", color: "#E8E8F5", padding: "24px 16px" }}>
+      <div style={{ maxWidth: 760, margin: "0 auto" }}>
+        <a href="/" style={{ color: "#3B82F6", textDecoration: "none", fontWeight: 700, fontSize: 14 }}>← {SITE_NAME}</a>
+        <h1 style={{ fontSize: 30, margin: "18px 0 4px" }}>{doc.title}</h1>
+        <div style={{ color: "#55557A", fontSize: 13, marginBottom: 24 }}>Last updated: {LEGAL_UPDATED}</div>
+        {doc.sections.map(([h, p]) => (
+          <div key={h} style={{ marginBottom: 20 }}>
+            <h2 style={{ fontSize: 18, margin: "0 0 6px" }}>{h}</h2>
+            <p style={{ color: "#B8B8D0", fontSize: 15, lineHeight: 1.65, margin: 0 }}>{p}</p>
+          </div>
+        ))}
+        <div style={{ borderTop: "1px solid #2E2E45", paddingTop: 16, marginTop: 28, fontSize: 13 }}>
+          <a href={"/" + other} style={{ color: "#3B82F6", textDecoration: "none", marginRight: 16 }}>
+            {other === "privacy" ? "Privacy Policy" : "Terms of Service"}
+          </a>
+          <a href={"mailto:" + SUPPORT_EMAIL} style={{ color: "#55557A", textDecoration: "none" }}>{SUPPORT_EMAIL}</a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const legalPath = window.location.pathname.replace(/\/+$/, "");
+  if (legalPath === "/privacy") return <LegalPage kind="privacy" />;
+  if (legalPath === "/terms") return <LegalPage kind="terms" />;
   return (
     <ErrorBoundary>
       <AppInner />
