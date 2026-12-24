@@ -445,6 +445,8 @@ function AuthScreen({ onAuthed }) {
   const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  const [accountType, setAccountType] = useState("student");
+  const [adult, setAdult] = useState(false);
 
   async function handle() {
     if (loading) return;
@@ -457,13 +459,17 @@ function AuthScreen({ onAuthed }) {
       setError("Username must be 3-20 characters: only a-z, 0-9 and _.");
       return;
     }
+    if (mode === "signup" && !adult) {
+      setError("You must confirm that you are 18 years old or older to create an account.");
+      return;
+    }
     setLoading(true);
     try {
       if (mode === "signup") {
         const { data, error: err } = await supabase.auth.signUp({
           email: em,
           password,
-          options: { data: { username: un } }
+          options: { data: { username: un, account_type: accountType, adult_confirmed: true } }
         });
         if (err) throw err;
         if (data.user && data.user.identities && data.user.identities.length === 0) {
@@ -521,6 +527,24 @@ function AuthScreen({ onAuthed }) {
             ))}
           </div>
 
+          {mode === "signup" && (
+            <div style={{marginBottom:14}}>
+              <div style={{fontSize:12,color:"#8888AA",marginBottom:6}}>I am joining as</div>
+              <div style={{display:"flex",gap:8}}>
+                {[["student","🎒 Student"],["teacher","🎓 Teacher"]].map(([v,l]) => (
+                  <button key={v} type="button" onClick={()=>setAccountType(v)}
+                    style={{flex:1,padding:"10px 8px",borderRadius:10,cursor:"pointer",fontWeight:700,fontSize:14,
+                      border:`2px solid ${accountType===v?"#3B82F6":"#2E2E45"}`,
+                      background:accountType===v?"#1E2A4A":"#12121F",color:"#E8E8F5"}}>{l}</button>
+                ))}
+              </div>
+              {accountType === "teacher" && (
+                <div style={{fontSize:12,color:"#F59E0B",marginTop:8,lineHeight:1.5}}>
+                  Teacher accounts are reviewed before approval. Until then you can use MathMind as a student.
+                </div>
+              )}
+            </div>
+          )}
           <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" type="email"
             autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" style={inp} />
           {mode === "signup" && (
@@ -537,6 +561,13 @@ function AuthScreen({ onAuthed }) {
               {showPw ? "Hide" : "Show"}
             </button>
           </div>
+
+          {mode === "signup" && (
+            <label style={{display:"flex",alignItems:"flex-start",gap:8,fontSize:13,color:"#A0A0C0",marginBottom:14,cursor:"pointer",lineHeight:1.4}}>
+              <input type="checkbox" checked={adult} onChange={e=>setAdult(e.target.checked)} style={{marginTop:3}} />
+              <span>I confirm that I am 18 years old or older.</span>
+            </label>
+          )}
 
           {error && <div style={{color:"#EF4444",fontSize:13,marginBottom:12,background:"#2E0A0A",padding:"8px 12px",borderRadius:8}}>{error}</div>}
           {info && <div style={{color:"#4ADE80",fontSize:13,marginBottom:12,background:"#0A2318",padding:"8px 12px",borderRadius:8}}>{info}</div>}
@@ -1090,6 +1121,7 @@ function toLocalInput(iso) {
 }
 
 function LiveDashboard({ username, onBack, onOpen }) {
+  const [asRole, setAsRole] = useState(() => localStorage.getItem("nsm_live_as") || "teacher");
   const [data, setData]     = useState(null);
   const [err, setErr]       = useState("");
   const [msg, setMsg]       = useState("");
@@ -1100,9 +1132,9 @@ function LiveDashboard({ username, onBack, onOpen }) {
   const [mat, setMat]       = useState({ group_id: "", kind: "link", title: "", url: "", description: "", due: "" });
 
   const load = useCallback(async () => {
-    try { setData(await liveApi({ action: "overview" })); setErr(""); }
+    try { setData(await liveApi({ action: "overview", as: asRole })); setErr(""); }
     catch (e) { setErr(e.message || "Could not load your classes."); }
-  }, []);
+  }, [asRole]);
 
   useEffect(() => {
     load();
@@ -1153,6 +1185,18 @@ function LiveDashboard({ username, onBack, onOpen }) {
 
   const banner = (
     <div>
+      {data.can_teach && (
+        <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+          {["student", "teacher"].map(r => (
+            <button key={r} onClick={() => { localStorage.setItem("nsm_live_as", r); setData(null); setAsRole(r); }}
+              style={{ flex: 1, padding: "9px 12px", borderRadius: 10, cursor: "pointer", fontWeight: 700, fontSize: 13,
+                border: `1px solid ${data.role === r ? "#3B82F6" : "#2E2E45"}`,
+                background: data.role === r ? "#1E2A4A" : "#1C1C2E", color: "#E8E8F5" }}>
+              {r === "student" ? "🎒 Student view" : "🎓 Teacher view"}
+            </button>
+          ))}
+        </div>
+      )}
       {err && <div style={{ background: "#2E0A0A", border: "1px solid #7F1D1D", color: "#FCA5A5", borderRadius: 10, padding: "10px 14px", fontSize: 14, marginBottom: 12 }}>{err}</div>}
       {msg && <div style={{ background: "#0A2318", border: "1px solid #1B5C35", color: "#86EFAC", borderRadius: 10, padding: "10px 14px", fontSize: 14, marginBottom: 12 }}>{msg}</div>}
     </div>
@@ -1170,6 +1214,13 @@ function LiveDashboard({ username, onBack, onOpen }) {
         <h2 style={{ fontSize: 24, fontWeight: 900, margin: "0 0 4px" }}>🎥 Live Classes</h2>
         <div style={{ color: "#8888AA", fontSize: 13, marginBottom: 16 }}>@{username}</div>
         {banner}
+
+        {data.teacher_pending && (
+          <div style={{ ...card, borderColor: "#F59E0B" }}>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>🎓 Your teacher application is pending</div>
+            <div style={{ color: "#A0A0C0", fontSize: 13 }}>Your account will get teacher access after it is approved. Until then you can use MathMind as a student.</div>
+          </div>
+        )}
 
         {data.groups.length === 0 && (
           <div style={card}>
