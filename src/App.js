@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createClient } from "@supabase/supabase-js";
+import DailyIframe from "@daily-co/daily-js";
 
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const XP_MAP = { Easy: 5, Medium: 10, Hard: 15 };
@@ -1056,6 +1057,477 @@ function TeacherPanel({ question, plan, onClose }) {
   );
 }
 
+// ─── LIVE CLASSES ────────────────────────────────────────────────────────────
+async function liveApi(body) {
+  if (!supabase) throw new Error("Supabase setup is missing. Please contact support.");
+  const { data: sess } = await supabase.auth.getSession();
+  const token = sess && sess.session ? sess.session.access_token : null;
+  if (!token) throw new Error("Your session has expired. Please sign in again.");
+  const res = await fetch("/api/live", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (HTTP ${res.status}).`);
+  return data;
+}
+
+function classState(c) {
+  if (c.status === "cancelled") return "cancelled";
+  if (c.status === "completed") return "completed";
+  if (c.status === "live") return "live";
+  return Date.parse(c.scheduled_start) <= Date.now() ? "waiting" : "upcoming";
+}
+const STATE_LABEL = { upcoming: "Upcoming", live: "Live now", completed: "Completed", cancelled: "Cancelled", waiting: "Waiting for teacher" };
+const STATE_COLOR = { upcoming: "#3B82F6", live: "#22C55E", completed: "#8888AA", cancelled: "#EF4444", waiting: "#F59E0B" };
+function fmtDT(iso) {
+  return new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+function toLocalInput(iso) {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function LiveDashboard({ username, onBack, onOpen }) {
+  const [data, setData]     = useState(null);
+  const [err, setErr]       = useState("");
+  const [msg, setMsg]       = useState("");
+  const [busy, setBusy]     = useState(false);
+  const [gName, setGName]   = useState("");
+  const [addName, setAddName] = useState({});
+  const [form, setForm]     = useState({ id: null, group_id: "", title: "", topic: "", start: "", duration: 60 });
+  const [mat, setMat]       = useState({ group_id: "", kind: "link", title: "", url: "", description: "", due: "" });
+
+  const load = useCallback(async () => {
+    try { setData(await liveApi({ action: "overview" })); setErr(""); }
+    catch (e) { setErr(e.message || "Could not load your classes."); }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const iv = setInterval(load, 20000);
+    return () => clearInterval(iv);
+  }, [load]);
+
+  async function run(body, okMsg) {
+    if (busy) return false;
+    setBusy(true); setErr(""); setMsg("");
+    try { await liveApi(body); if (okMsg) setMsg(okMsg); await load(); setBusy(false); return true; }
+    catch (e) { setErr(e.message || "Something went wrong."); setBusy(false); return false; }
+  }
+
+  const card = { background: "#1C1C2E", border: "1px solid #2E2E45", borderRadius: 14, padding: "14px 16px", marginBottom: 12 };
+  const h3 = { fontSize: 15, fontWeight: 800, margin: "22px 0 10px" };
+  const btn = (bg) => ({ background: bg || "#3B82F6", border: "none", borderRadius: 10, padding: "9px 14px", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" });
+  const input = { background: "#12121F", border: "1px solid #3A3A55", borderRadius: 10, padding: "10px 12px", color: "#E8E8F5", fontSize: 14, outline: "none", boxSizing: "border-box", width: "100%" };
+  const chip = (s) => ({ background: STATE_COLOR[s] + "22", color: STATE_COLOR[s], border: `1px solid ${STATE_COLOR[s]}`, borderRadius: 99, fontSize: 11, fontWeight: 800, padding: "2px 10px", whiteSpace: "nowrap" });
+
+  const wrap = (children) => (
+    <div style={{ fontFamily: "system-ui,-apple-system,sans-serif", minHeight: "100vh", background: "#0E0E1C", color: "#E8E8F5" }}>
+      <div style={{ maxWidth: 760, margin: "0 auto", padding: "22px 16px 60px" }}>
+        <button onClick={onBack} style={{ background: "none", border: "none", color: "#55557A", cursor: "pointer", fontSize: 14, padding: 0, marginBottom: 16 }}>← Home</button>
+        {children}
+      </div>
+    </div>
+  );
+
+  if (!data) return wrap(<div style={{ color: err ? "#EF4444" : "#8888AA" }}>{err || "Loading your classes…"}</div>);
+
+  const materialsList = (items, canDelete) => (
+    items.length === 0 ? <div style={{ color: "#55557A", fontSize: 13 }}>No materials yet.</div> :
+    items.map(m => (
+      <div key={m.id} style={card}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+          <div style={{ fontWeight: 700 }}>{m.kind === "assignment" ? "📝" : "🔗"} {m.title}</div>
+          {canDelete && <button onClick={() => run({ action: "delete_material", material_id: m.id }, "Material deleted.")} style={{ background: "none", border: "none", color: "#EF4444", cursor: "pointer", fontSize: 13 }}>Delete</button>}
+        </div>
+        {m.description && <div style={{ color: "#A0A0C0", fontSize: 13, marginTop: 4, whiteSpace: "pre-wrap" }}>{m.description}</div>}
+        {m.url && <a href={m.url} target="_blank" rel="noopener noreferrer" style={{ color: "#3B82F6", fontSize: 13, wordBreak: "break-all" }}>{m.url}</a>}
+        <div style={{ color: "#55557A", fontSize: 11, marginTop: 4 }}>
+          {data.groups.find(g => g.id === m.group_id)?.name || ""} · {fmtDT(m.created_at)}{m.due_at ? ` · Due ${fmtDT(m.due_at)}` : ""}
+        </div>
+      </div>
+    ))
+  );
+
+  const banner = (
+    <div>
+      {err && <div style={{ background: "#2E0A0A", border: "1px solid #7F1D1D", color: "#FCA5A5", borderRadius: 10, padding: "10px 14px", fontSize: 14, marginBottom: 12 }}>{err}</div>}
+      {msg && <div style={{ background: "#0A2318", border: "1px solid #1B5C35", color: "#86EFAC", borderRadius: 10, padding: "10px 14px", fontSize: 14, marginBottom: 12 }}>{msg}</div>}
+    </div>
+  );
+
+  // ───────── STUDENT ─────────
+  if (data.role === "student") {
+    const upcoming = data.classes.filter(c => ["upcoming", "live", "waiting"].includes(classState(c))).sort((a, b) => Date.parse(a.scheduled_start) - Date.parse(b.scheduled_start));
+    const past = data.classes.filter(c => ["completed", "cancelled"].includes(classState(c)));
+    const unread = data.notifications.filter(n => !n.read_at).length;
+    const attFor = (cid) => data.attendance.find(a => a.class_id === cid);
+
+    return wrap(
+      <div>
+        <h2 style={{ fontSize: 24, fontWeight: 900, margin: "0 0 4px" }}>🎥 Live Classes</h2>
+        <div style={{ color: "#8888AA", fontSize: 13, marginBottom: 16 }}>@{username}</div>
+        {banner}
+
+        {data.groups.length === 0 && (
+          <div style={card}>
+            <div style={{ fontWeight: 700, marginBottom: 4 }}>You are not enrolled in any class yet.</div>
+            <div style={{ color: "#A0A0C0", fontSize: 13 }}>Give your teacher your username (<b>@{username}</b>) so they can add you to their class.</div>
+          </div>
+        )}
+
+        {data.notifications.length > 0 && (
+          <div>
+            <div style={{ ...h3, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span>🔔 Notifications {unread > 0 ? `(${unread} new)` : ""}</span>
+              {unread > 0 && <button style={btn("#1C1C2E")} onClick={() => run({ action: "read_notifications" })}>Mark as read</button>}
+            </div>
+            {data.notifications.slice(0, 6).map(n => (
+              <div key={n.id} style={{ ...card, padding: "10px 14px", borderColor: n.read_at ? "#2E2E45" : "#3B82F6" }}>
+                <div style={{ fontSize: 14 }}>{n.message}</div>
+                <div style={{ color: "#55557A", fontSize: 11 }}>{fmtDT(n.created_at)}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={h3}>Upcoming and live classes</div>
+        {upcoming.length === 0 && <div style={{ color: "#55557A", fontSize: 13 }}>No upcoming classes.</div>}
+        {upcoming.map(c => {
+          const s = classState(c);
+          return (
+            <div key={c.id} style={{ ...card, borderColor: s === "live" ? "#22C55E" : "#2E2E45" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
+                <div style={{ fontWeight: 800 }}>{c.title}</div>
+                <span style={chip(s)}>{STATE_LABEL[s]}</span>
+              </div>
+              {c.topic && <div style={{ color: "#A0A0C0", fontSize: 13, marginTop: 2 }}>Topic: {c.topic}</div>}
+              <div style={{ color: "#8888AA", fontSize: 13, marginTop: 4 }}>
+                {fmtDT(c.scheduled_start)} · {c.duration_min} min · Teacher: {data.names[c.teacher_id] ? "@" + data.names[c.teacher_id] : "—"}
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <button disabled={s !== "live"} onClick={() => onOpen(c.id, "join")}
+                  style={{ ...btn(s === "live" ? "#22C55E" : "#2E2E45"), cursor: s === "live" ? "pointer" : "not-allowed", opacity: s === "live" ? 1 : 0.7 }}>
+                  {s === "live" ? "Join Class" : s === "waiting" ? "Waiting for the teacher to start" : "Opens when the teacher starts"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+
+        <div style={h3}>Attendance history</div>
+        {past.length === 0 && <div style={{ color: "#55557A", fontSize: 13 }}>No completed classes yet.</div>}
+        {past.map(c => {
+          const a = attFor(c.id);
+          const s = classState(c);
+          return (
+            <div key={c.id} style={{ ...card, padding: "10px 14px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{c.title}</div>
+                <span style={chip(s)}>{STATE_LABEL[s]}</span>
+              </div>
+              <div style={{ color: "#8888AA", fontSize: 12, marginTop: 2 }}>
+                {fmtDT(c.scheduled_start)} · {s === "cancelled" ? "Cancelled" : a ? `Attended ${Math.max(1, Math.round(a.seconds / 60))} min` : "Absent"}
+              </div>
+            </div>
+          );
+        })}
+
+        <div style={h3}>Class materials and assignments</div>
+        {materialsList(data.materials, false)}
+      </div>
+    );
+  }
+
+  // ───────── TEACHER ─────────
+  const nameOf = (id) => (data.names[id] ? "@" + data.names[id] : "student");
+  const groupName = (id) => (data.groups.find(g => g.id === id) || {}).name || "";
+  const upcoming = data.classes.filter(c => ["upcoming", "live", "waiting"].includes(classState(c))).sort((a, b) => Date.parse(a.scheduled_start) - Date.parse(b.scheduled_start));
+  const past = data.classes.filter(c => ["completed", "cancelled"].includes(classState(c)));
+
+  async function saveClass() {
+    const f = form;
+    if (!f.group_id && !f.id) { setErr("Please choose a group."); return; }
+    if (!f.title.trim() || !f.start) { setErr("Please enter a title and a start time."); return; }
+    const body = { title: f.title, topic: f.topic, scheduled_start: new Date(f.start).toISOString(), duration_min: f.duration };
+    const ok = f.id
+      ? await run({ action: "update_class", class_id: f.id, ...body }, "Class updated.")
+      : await run({ action: "create_class", group_id: f.group_id, ...body }, "Class scheduled. Students were notified.");
+    if (ok) setForm({ id: null, group_id: f.group_id, title: "", topic: "", start: "", duration: 60 });
+  }
+
+  return wrap(
+    <div>
+      <h2 style={{ fontSize: 24, fontWeight: 900, margin: "0 0 4px" }}>🎓 Teacher Dashboard</h2>
+      <div style={{ color: "#8888AA", fontSize: 13, marginBottom: 16 }}>@{username}</div>
+      {banner}
+
+      <div style={h3}>My groups and students</div>
+      {data.groups.map(g => {
+        const members = data.members.filter(m => m.group_id === g.id);
+        return (
+          <div key={g.id} style={card}>
+            <div style={{ fontWeight: 800, marginBottom: 6 }}>{g.name} <span style={{ color: "#55557A", fontWeight: 400, fontSize: 12 }}>({members.length} students)</span></div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+              {members.map(m => (
+                <span key={m.student_id} style={{ background: "#12121F", border: "1px solid #2E2E45", borderRadius: 99, padding: "3px 10px", fontSize: 12 }}>
+                  {nameOf(m.student_id)}{" "}
+                  <button onClick={() => run({ action: "remove_student", group_id: g.id, student_id: m.student_id }, "Student removed.")}
+                    style={{ background: "none", border: "none", color: "#EF4444", cursor: "pointer", fontSize: 12 }}>✕</button>
+                </span>
+              ))}
+              {members.length === 0 && <span style={{ color: "#55557A", fontSize: 12 }}>No students yet.</span>}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input style={input} placeholder="Student username" value={addName[g.id] || ""} onChange={e => setAddName(a => ({ ...a, [g.id]: e.target.value }))} />
+              <button style={btn()} onClick={async () => { if (await run({ action: "add_student", group_id: g.id, username: addName[g.id] || "" }, "Student added.")) setAddName(a => ({ ...a, [g.id]: "" })); }}>Add</button>
+            </div>
+          </div>
+        );
+      })}
+      <div style={{ display: "flex", gap: 8, marginBottom: 6 }}>
+        <input style={input} placeholder="New group name (e.g. Book 1 – Evening)" value={gName} onChange={e => setGName(e.target.value)} />
+        <button style={btn("#8B5CF6")} onClick={async () => { if (await run({ action: "create_group", name: gName }, "Group created.")) setGName(""); }}>Create group</button>
+      </div>
+
+      <div style={h3}>{form.id ? "Edit class" : "Schedule a live class"}</div>
+      <div style={card}>
+        {!form.id && (
+          <select style={{ ...input, marginBottom: 8 }} value={form.group_id} onChange={e => setForm(f => ({ ...f, group_id: e.target.value }))}>
+            <option value="">Choose group…</option>
+            {data.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+        )}
+        <input style={{ ...input, marginBottom: 8 }} placeholder="Class title" maxLength={120} value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} />
+        <input style={{ ...input, marginBottom: 8 }} placeholder="Maths topic (e.g. Quadratic equations)" maxLength={160} value={form.topic} onChange={e => setForm(f => ({ ...f, topic: e.target.value }))} />
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+          <input type="datetime-local" style={{ ...input, flex: 2, minWidth: 190 }} value={form.start} onChange={e => setForm(f => ({ ...f, start: e.target.value }))} />
+          <select style={{ ...input, flex: 1, minWidth: 110 }} value={form.duration} onChange={e => setForm(f => ({ ...f, duration: Number(e.target.value) }))}>
+            {[30, 45, 60, 90, 120].map(m => <option key={m} value={m}>{m} min</option>)}
+          </select>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={btn()} disabled={busy} onClick={saveClass}>{form.id ? "Save changes" : "Schedule class"}</button>
+          {form.id && <button style={btn("#2E2E45")} onClick={() => setForm({ id: null, group_id: "", title: "", topic: "", start: "", duration: 60 })}>Cancel edit</button>}
+        </div>
+        <div style={{ color: "#55557A", fontSize: 12, marginTop: 8 }}>Each class allows 1 teacher and up to 5 students.</div>
+      </div>
+
+      <div style={h3}>Upcoming and live classes</div>
+      {upcoming.length === 0 && <div style={{ color: "#55557A", fontSize: 13 }}>No upcoming classes.</div>}
+      {upcoming.map(c => {
+        const s = classState(c);
+        const activeNow = data.active.filter(a => a.class_id === c.id);
+        const canStart = Date.now() >= Date.parse(c.scheduled_start) - 15 * 60000;
+        return (
+          <div key={c.id} style={{ ...card, borderColor: s === "live" ? "#22C55E" : "#2E2E45" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
+              <div style={{ fontWeight: 800 }}>{c.title}</div>
+              <span style={chip(s)}>{STATE_LABEL[s]}</span>
+            </div>
+            <div style={{ color: "#8888AA", fontSize: 13, marginTop: 4 }}>
+              {groupName(c.group_id)} · {fmtDT(c.scheduled_start)} · {c.duration_min} min{c.topic ? ` · ${c.topic}` : ""}
+            </div>
+            {s === "live" && (
+              <div style={{ color: "#86EFAC", fontSize: 13, marginTop: 4 }}>
+                In class now ({activeNow.length}/5): {activeNow.length ? activeNow.map(a => nameOf(a.user_id)).join(", ") : "nobody yet"}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+              {s === "live" ? (
+                <button style={btn("#22C55E")} onClick={() => onOpen(c.id, "join")}>Rejoin class</button>
+              ) : (
+                <button style={{ ...btn(canStart ? "#22C55E" : "#2E2E45"), opacity: canStart ? 1 : 0.7, cursor: canStart ? "pointer" : "not-allowed" }}
+                  disabled={!canStart} onClick={() => onOpen(c.id, "start")}>
+                  {canStart ? "Start class" : "Opens 15 min before start"}
+                </button>
+              )}
+              {c.status === "scheduled" && (
+                <button style={btn("#1C1C2E")} onClick={() => { setForm({ id: c.id, group_id: c.group_id, title: c.title, topic: c.topic || "", start: toLocalInput(c.scheduled_start), duration: c.duration_min }); window.scrollTo(0, 0); }}>Edit</button>
+              )}
+              {c.status === "scheduled" && (
+                <button style={btn("#7F1D1D")} onClick={() => { if (window.confirm("Cancel this class? Students will be notified.")) run({ action: "cancel_class", class_id: c.id }, "Class cancelled."); }}>Cancel class</button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      <div style={h3}>Previous classes and attendance</div>
+      {past.length === 0 && <div style={{ color: "#55557A", fontSize: 13 }}>No previous classes yet.</div>}
+      {past.map(c => {
+        const s = classState(c);
+        const enrolled = data.members.filter(m => m.group_id === c.group_id).map(m => m.student_id);
+        const att = data.attendance.filter(a => a.class_id === c.id);
+        const ids = [...new Set([...enrolled, ...att.map(a => a.user_id)])];
+        return (
+          <div key={c.id} style={card}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 10 }}>
+              <div style={{ fontWeight: 700 }}>{c.title}</div>
+              <span style={chip(s)}>{STATE_LABEL[s]}</span>
+            </div>
+            <div style={{ color: "#8888AA", fontSize: 12, marginTop: 2 }}>{groupName(c.group_id)} · {fmtDT(c.scheduled_start)}</div>
+            {s === "completed" && (
+              <div style={{ marginTop: 8 }}>
+                {ids.length === 0 && <div style={{ color: "#55557A", fontSize: 12 }}>No students.</div>}
+                {ids.map(id => {
+                  const a = att.find(x => x.user_id === id);
+                  return (
+                    <div key={id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "2px 0" }}>
+                      <span>{nameOf(id)}</span>
+                      <span style={{ color: a ? "#86EFAC" : "#FCA5A5" }}>{a ? `Present · ${Math.max(1, Math.round(a.seconds / 60))} min` : "Absent"}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      <div style={h3}>Share material or assignment</div>
+      <div style={card}>
+        <select style={{ ...input, marginBottom: 8 }} value={mat.group_id} onChange={e => setMat(m => ({ ...m, group_id: e.target.value }))}>
+          <option value="">Choose group…</option>
+          {data.groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+        </select>
+        <select style={{ ...input, marginBottom: 8 }} value={mat.kind} onChange={e => setMat(m => ({ ...m, kind: e.target.value }))}>
+          <option value="link">Link (Google Drive, YouTube, PDF link…)</option>
+          <option value="assignment">Assignment (text)</option>
+        </select>
+        <input style={{ ...input, marginBottom: 8 }} placeholder="Title" maxLength={120} value={mat.title} onChange={e => setMat(m => ({ ...m, title: e.target.value }))} />
+        {mat.kind === "link" && <input style={{ ...input, marginBottom: 8 }} placeholder="https://…" value={mat.url} onChange={e => setMat(m => ({ ...m, url: e.target.value }))} />}
+        <textarea style={{ ...input, marginBottom: 8, minHeight: 70 }} placeholder={mat.kind === "assignment" ? "Describe the assignment" : "Note (optional)"} value={mat.description} onChange={e => setMat(m => ({ ...m, description: e.target.value }))} />
+        {mat.kind === "assignment" && <input type="datetime-local" style={{ ...input, marginBottom: 8 }} value={mat.due} onChange={e => setMat(m => ({ ...m, due: e.target.value }))} />}
+        <button style={btn()} disabled={busy} onClick={async () => {
+          if (!mat.group_id) { setErr("Please choose a group."); return; }
+          const ok = await run({ action: "add_material", group_id: mat.group_id, kind: mat.kind, title: mat.title, url: mat.url, description: mat.description, due_at: mat.due ? new Date(mat.due).toISOString() : null }, "Shared with your students.");
+          if (ok) setMat(m => ({ ...m, title: "", url: "", description: "", due: "" }));
+        }}>Share</button>
+      </div>
+      <div style={h3}>Shared materials</div>
+      {materialsList(data.materials, true)}
+    </div>
+  );
+}
+
+function ClassroomScreen({ classId, mode, onExit }) {
+  const boxRef   = useRef(null);
+  const frameRef = useRef(null);
+  const endedRef = useRef(false);
+  const leaveRef = useRef(null);
+  const [info, setInfo]     = useState(null);
+  const [status, setStatus] = useState("Connecting…");
+  const [err, setErr]       = useState("");
+  const [now, setNow]       = useState(Date.now());
+
+  leaveRef.current = async function leave() {
+    if (endedRef.current) return;
+    endedRef.current = true;
+    try { if (frameRef.current) await frameRef.current.leave(); } catch (e) { /* ignore */ }
+    try { await liveApi({ action: "leave", class_id: classId }); } catch (e) { /* ignore */ }
+    onExit();
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    let hb = null;
+    let frame = null;
+    (async () => {
+      try {
+        const d = await liveApi({ action: mode === "start" ? "start" : "join", class_id: classId });
+        if (cancelled) { liveApi({ action: "leave", class_id: classId }).catch(() => {}); return; }
+        setInfo(d);
+        const old = DailyIframe.getCallInstance();
+        if (old) await old.destroy();
+        if (cancelled || !boxRef.current) return;
+        frame = DailyIframe.createFrame(boxRef.current, {
+          iframeStyle: { width: "100%", height: "100%", border: "0" },
+          showLeaveButton: false,
+          showFullscreenButton: true
+        });
+        frameRef.current = frame;
+        frame.on("joined-meeting", () => setStatus("Connected"));
+        frame.on("left-meeting", () => { if (leaveRef.current) leaveRef.current(); });
+        frame.on("error", () => { setErr("The video connection failed. Please leave and join again."); setStatus("Disconnected"); });
+        frame.on("network-connection", (ev) => setStatus(ev && ev.event === "interrupted" ? "Reconnecting…" : "Connected"));
+        await frame.join({ url: d.room_url, token: d.token });
+        hb = setInterval(async () => {
+          try {
+            const r = await liveApi({ action: "heartbeat", class_id: classId });
+            if (!r.alive || r.status !== "live") {
+              window.alert("The class has ended.");
+              if (leaveRef.current) leaveRef.current();
+            }
+          } catch (e) { /* temporary network problem */ }
+        }, 30000);
+      } catch (e) {
+        if (!cancelled) { setErr(e.message || "Could not join the class."); setStatus("Not connected"); }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (hb) clearInterval(hb);
+      if (frame) frame.destroy().catch(() => {});
+    };
+  }, [classId, mode]);
+
+  useEffect(() => {
+    const iv = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, []);
+
+  async function endClass() {
+    if (!window.confirm("End the class for everyone?")) return;
+    try { await liveApi({ action: "end", class_id: classId }); }
+    catch (e) { setErr(e.message || "Could not end the class."); return; }
+    endedRef.current = true;
+    try { if (frameRef.current) await frameRef.current.destroy(); } catch (e) { /* ignore */ }
+    onExit();
+  }
+
+  const pad = (n) => String(n).padStart(2, "0");
+  const mmss = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
+  const startMs = info ? Date.parse(info.started_at) : now;
+  const elapsed = now - startMs;
+  const remaining = info ? info.duration_min * 60000 - elapsed : 0;
+  const dot = status === "Connected" ? "#22C55E" : status === "Reconnecting…" || status === "Connecting…" ? "#F59E0B" : "#EF4444";
+  const isTeacher = info && info.role === "teacher";
+  const hbtn = (bg) => ({ background: bg, border: "none", borderRadius: 9, padding: "8px 14px", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" });
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 500, background: "#0E0E1C", color: "#E8E8F5", display: "flex", flexDirection: "column", fontFamily: "system-ui,sans-serif" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", justifyContent: "space-between", padding: "8px 12px", background: "#12121F", borderBottom: "1px solid #2E2E45" }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 800, fontSize: 15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "60vw" }}>{info ? info.title : "Live class"}</div>
+          {info && info.topic && <div style={{ color: "#8888AA", fontSize: 12 }}>{info.topic}</div>}
+        </div>
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+            <span style={{ width: 9, height: 9, borderRadius: 99, background: dot, display: "inline-block" }} />{status}
+          </span>
+          {info && (
+            <span style={{ fontSize: 13, fontVariantNumeric: "tabular-nums", color: remaining < 0 ? "#F59E0B" : "#E8E8F5" }}>
+              ⏱ {mmss(elapsed)} · {remaining >= 0 ? `${mmss(remaining)} left` : "overtime"}
+            </span>
+          )}
+          <button style={hbtn("#2E2E45")} onClick={() => leaveRef.current && leaveRef.current()}>Leave</button>
+          {isTeacher && <button style={hbtn("#B91C1C")} onClick={endClass}>End Class</button>}
+        </div>
+      </div>
+      <div ref={boxRef} style={{ flex: 1, minHeight: 0, position: "relative" }} />
+      {err && (
+        <div style={{ position: "absolute", left: 0, right: 0, top: 70, margin: "0 auto", maxWidth: 420, background: "#1C1C2E", border: "1px solid #7F1D1D", borderRadius: 14, padding: "16px 18px", textAlign: "center" }}>
+          <div style={{ color: "#FCA5A5", fontSize: 15, marginBottom: 12 }}>{err}</div>
+          <button style={hbtn("#3B82F6")} onClick={onExit}>Back to classes</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AppInner() {
   const [username, setUsername] = useState(null);
   const [userId, setUserId]     = useState(null);
@@ -1086,6 +1558,7 @@ function AppInner() {
   const inputRef = useRef(null);
   const [showReview, setShowReview] = useState(false);
   const [showTeacher, setShowTeacher] = useState(false);
+  const [liveClass, setLiveClass] = useState(null);
 
   CURRENT_PLAN = profile && profile.plan ? profile.plan : "free";
 
@@ -1245,6 +1718,9 @@ function AppInner() {
   if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
   if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
 
+  if (view === "live") return <LiveDashboard username={username} onBack={()=>setView("home")} onOpen={(id, mode)=>{ setLiveClass({ id, mode }); setView("classroom"); }} />;
+  if (view === "classroom" && liveClass) return <ClassroomScreen classId={liveClass.id} mode={liveClass.mode} onExit={()=>{ setLiveClass(null); setView("live"); }} />;
+
   if (view === "quiz") return <QuizScreen plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onXp={(xp)=>updateProgress(p=>({...p, xp:p.xp+xp}))} />;
 
   if (view === "pricing") return <PricingScreen plan={profile ? profile.plan : "free"} bonusHints={profile ? profile.bonus_hints : 0} paid={paid} onSync={manualSync} onBack={()=>{setPaid(false);setView("home");}} />;
@@ -1265,10 +1741,20 @@ function AppInner() {
               style={{background:"#1C1C2E",border:"1px solid #3B82F6",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
               🧠 AI Quiz
             </button>
+            <button onClick={()=>setView("live")}
+              style={{background:"#1C1C2E",border:"1px solid #22C55E",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
+              🎥 Live
+            </button>
             {(!profile || profile.plan === "free" || profile.plan === "pro") && (
               <button onClick={()=>setView("pricing")}
                 style={{background:"#3B82F6",border:"none",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#fff",fontSize:13,fontWeight:700}}>
                 ⭐ Upgrade
+              </button>
+            )}
+            {profile && (profile.plan === "plus" || profile.plan === "live") && (
+              <button onClick={()=>setView("pricing")}
+                style={{background:"#1C1C2E",border:"1px solid #A855F7",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#D8B4FE",fontSize:13,fontWeight:700}}>
+                ⭐ {PLAN_NAMES[profile.plan]}
               </button>
             )}
             <button onClick={()=>setView("stats")}
