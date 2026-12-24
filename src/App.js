@@ -4,7 +4,6 @@ import DailyIframe from "@daily-co/daily-js";
 
 // ─── CONFIG ──────────────────────────────────────────────────────────────────
 const XP_MAP = { Easy: 5, Medium: 10, Hard: 15 };
-const LIVE_ENABLED = false; // set to true when Live Classes launch to all students
 const HINT_FREE = 3;
 const HINT_COST = 15;
 const DC = { Easy: "#22C55E", Medium: "#F59E0B", Hard: "#EF4444" };
