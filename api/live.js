@@ -239,8 +239,11 @@ export default async function handler(req, res) {
     const action = b.action;
 
     if (action === "overview") {
-      const p = await profileOf(uid);
-      return res.status(200).json(await overview(uid, p && p.role === "teacher" ? "teacher" : "student"));
+            const p = await profileOf(uid);
+      const isTeacher = !!(p && p.role === "teacher");
+      const asTeacher = isTeacher && b.as !== "student";
+      const out = await overview(uid, asTeacher ? "teacher" : "student");
+      return res.status(200).json({ ...out, can_teach: isTeacher });
     }
 
     if (action === "create_group") {
