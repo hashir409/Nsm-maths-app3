@@ -58,10 +58,15 @@ async function myMembership(uid) {
 async function studentCount(schoolId) {
   return list(await sb(`school_members?school_id=eq.${schoolId}&role=eq.student&select=id&limit=5000`)).length;
 }
+async function monthUsage(schoolId) {
+  const month = new Date().toISOString().slice(0, 7);
+  const r = list(await sb(`school_usage?school_id=eq.${schoolId}&month=eq.${month}&select=questions,quizzes,chats`))[0];
+  return { questions: (r && r.questions) || 0, quizzes: (r && r.quizzes) || 0, chats: (r && r.chats) || 0 };
+}
 async function staffContext(uid) {
   const m = await myMembership(uid);
   if (!m || m.status !== "active" || m.role === "student") fail(403, "You do not have access to a school dashboard.");
-  const school = list(await sb(`schools?id=eq.${m.school_id}&select=id,name,plan,student_limit`))[0];
+  const school = list(await sb(`schools?id=eq.${m.school_id}&select=id,name,plan,student_limit,q_limit,quiz_limit,chat_limit`))[0];
   if (!school) fail(404, "School not found.");
   const campuses = list(await sb(`school_campuses?school_id=eq.${m.school_id}&select=id,name,code,city,area,student_count&order=created_at.asc`));
   const allowed = m.role === "owner" ? campuses : campuses.filter(c => c.id === m.campus_id);
@@ -125,7 +130,10 @@ async function dashboard(uid, b) {
 
   return {
     role: m.role, class_name: m.class_name || "",
-    school: { id: school.id, name: school.name, plan: school.plan, student_limit: school.student_limit, used: await studentCount(school.id) },
+    school: {
+      id: school.id, name: school.name, plan: school.plan, student_limit: school.student_limit, used: await studentCount(school.id),
+      q_limit: school.q_limit, quiz_limit: school.quiz_limit, chat_limit: school.chat_limit, usage: await monthUsage(school.id)
+    },
     campuses: allowed.map(c => ({ id: c.id, name: c.name, city: c.city, area: c.area, student_count: c.student_count, code: m.role === "teacher" ? undefined : c.code })),
     students,
     summary: {
@@ -277,6 +285,20 @@ async function setup(uid, user) {
   return { member: null };
 }
 
+async function requestPlan(uid, b) {
+  const ctx = await staffContext(uid);
+  if (ctx.m.role !== "owner") fail(403, "Only the school owner can request a plan.");
+  const plan = ["small", "medium", "large"].includes(b.plan) ? b.plan : "";
+  if (!plan) fail(400, "Choose a plan.");
+  const dup = list(await sb(`school_plan_requests?school_id=eq.${ctx.school.id}&status=eq.new&requested_plan=eq.${plan}&select=id`))[0];
+  if (dup) return { ok: true };
+  const r = await sb("school_plan_requests", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
+    school_id: ctx.school.id, requested_plan: plan, requested_by: uid
+  }) });
+  if (!r.ok) fail(500, "Could not send your request. Please try again.");
+  return { ok: true };
+}
+
 async function leave(uid) {
   const m = await myMembership(uid);
   if (!m) return { ok: true };
@@ -294,6 +316,7 @@ export default async function handler(req, res) {
   try {
     switch (b.action) {
       case "me": return res.status(200).json(await me(uid));
+      case "request_plan": return res.status(200).json(await requestPlan(uid, b));
       case "setup": return res.status(200).json(await setup(uid, auth.user));
       case "join": return res.status(200).json(await join(uid, b));
       case "leave": return res.status(200).json(await leave(uid));
