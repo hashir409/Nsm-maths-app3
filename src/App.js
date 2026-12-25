@@ -446,6 +446,11 @@ function AuthScreen({ onAuthed }) {
   const [loading, setLoading] = useState(false);
   const [showPw, setShowPw] = useState(false);
   const [accountType, setAccountType] = useState("student");
+  const [f, setF] = useState({
+    full_name: "", class_name: "", school_name_s: "", school_code: "",
+    school_name: "", campus_name: "", city: "", area: "", campus_students: "", total_students: ""
+  });
+  const setField = (k) => (e) => setF(p => ({ ...p, [k]: e.target.value }));
 
   async function handle() {
     if (loading) return;
@@ -454,9 +459,27 @@ function AuthScreen({ onAuthed }) {
     const un = username.trim().toLowerCase();
     if (!em || !password) { setError("Please enter your email and password."); return; }
     if (password.length < 6) { setError("Password must be at least 6 characters."); return; }
-    if (mode === "signup" && !/^[a-z0-9_]{3,20}$/.test(un)) {
-      setError("Username must be 3-20 characters: only a-z, 0-9 and _.");
-      return;
+    let meta = {};
+    if (mode === "signup") {
+      if (!/^[a-z0-9_]{3,20}$/.test(un)) {
+        setError("Username must be 3-20 characters: only a-z, 0-9 and _.");
+        return;
+      }
+      if (accountType === "school_owner") {
+        const need = ["full_name", "school_name", "campus_name", "city", "area", "campus_students"];
+        if (need.some(k => !f[k].trim())) { setError("Please fill in your name, school name, campus name, city, area and the number of students in this campus."); return; }
+        if (!(parseInt(f.campus_students, 10) > 0)) { setError("Enter how many students are in this campus (a number)."); return; }
+        meta = {
+          account_type: "school_owner", full_name: f.full_name.trim(), school_name: f.school_name.trim(), campus_name: f.campus_name.trim(),
+          city: f.city.trim(), area: f.area.trim(), campus_students: parseInt(f.campus_students, 10),
+          total_students: parseInt(f.total_students, 10) > 0 ? parseInt(f.total_students, 10) : null
+        };
+      } else {
+        if (!f.full_name.trim() || !f.class_name.trim()) { setError("Please enter your name and your class."); return; }
+        if (f.school_name_s.trim() && !f.school_code.trim()) { setError("Enter the school code from your principal or campus head, or clear the school name to join as a personal student."); return; }
+        meta = { account_type: "student", full_name: f.full_name.trim(), class_name: f.class_name.trim() };
+        if (f.school_name_s.trim()) { meta.school_name = f.school_name_s.trim(); meta.school_code = f.school_code.trim().toUpperCase(); }
+      }
     }
     setLoading(true);
     try {
@@ -464,7 +487,7 @@ function AuthScreen({ onAuthed }) {
         const { data, error: err } = await supabase.auth.signUp({
           email: em,
           password,
-          options: { data: { username: un, account_type: accountType } }
+          options: { data: { username: un, ...meta } }
         });
         if (err) throw err;
         if (data.user && data.user.identities && data.user.identities.length === 0) {
@@ -500,13 +523,14 @@ function AuthScreen({ onAuthed }) {
     borderRadius:10, padding:"12px 16px", color:"#E8E8F5", fontSize:15,
     outline:"none", marginBottom:12,
   };
+  const note = {fontSize:12,color:"#8888AA",lineHeight:1.5,marginBottom:12};
 
   return (
     <div style={{minHeight:"100vh",background:"#0E0E1C",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
-      <div style={{width:"100%",maxWidth:380}}>
+      <div style={{width:"100%",maxWidth:400}}>
         <div style={{textAlign:"center",marginBottom:36}}>
           <div style={{fontSize:11,letterSpacing:4,color:"#55557A",textTransform:"uppercase",marginBottom:10}}>New Syllabus Mathematics</div>
-          <div style={{fontSize:34,fontWeight:900,color:"#fff",letterSpacing:-1}}>NSM Maths</div>
+          <div style={{fontSize:34,fontWeight:900,color:"#fff",letterSpacing:-1}}>Math Mind</div>
           <div style={{fontSize:14,color:"#55557A",marginTop:6}}>Cambridge O Level Practice</div>
         </div>
 
@@ -523,29 +547,57 @@ function AuthScreen({ onAuthed }) {
           </div>
 
           {mode === "signup" && (
-            <div style={{marginBottom:14}}>
-              <div style={{fontSize:12,color:"#8888AA",marginBottom:6}}>I am joining as</div>
+            <div style={{marginBottom:16}}>
+              <div style={{fontSize:12,color:"#8888AA",marginBottom:6}}>I am a</div>
               <div style={{display:"flex",gap:8}}>
-                {[["student","🎒 Student"],["teacher","🎓 Teacher"]].map(([v,l]) => (
-                  <button key={v} type="button" onClick={()=>setAccountType(v)}
-                    style={{flex:1,padding:"10px 8px",borderRadius:10,cursor:"pointer",fontWeight:700,fontSize:14,
+                {[["student","🎒 Student"],["school_owner","🏫 School owner / Principal"]].map(([v,l]) => (
+                  <button key={v} type="button" onClick={()=>{setAccountType(v);setError("");}}
+                    style={{flex:1,padding:"10px 8px",borderRadius:10,cursor:"pointer",fontWeight:700,fontSize:13,lineHeight:1.3,
                       border:`2px solid ${accountType===v?"#3B82F6":"#2E2E45"}`,
                       background:accountType===v?"#1E2A4A":"#12121F",color:"#E8E8F5"}}>{l}</button>
                 ))}
               </div>
-              {accountType === "teacher" && (
-                <div style={{fontSize:12,color:"#F59E0B",marginTop:8,lineHeight:1.5}}>
-                  Teacher accounts are reviewed before approval. Until then you can use MathMind as a student.
-                </div>
-              )}
             </div>
           )}
+
           <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" type="email"
             autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" style={inp} />
           {mode === "signup" && (
             <input value={username} onChange={e=>setUsername(e.target.value)} placeholder="Username (a-z, 0-9, _)"
               autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" style={inp} />
           )}
+
+          {mode === "signup" && accountType === "student" && (
+            <div>
+              <input value={f.full_name} onChange={setField("full_name")} placeholder="Your full name" style={inp} />
+              <input value={f.class_name} onChange={setField("class_name")} placeholder="Your class (e.g. O Level Year 10)" style={inp} />
+              <input value={f.school_name_s} onChange={setField("school_name_s")} placeholder="School name (optional)" style={inp} />
+              {f.school_name_s.trim() && (
+                <input value={f.school_code} onChange={setField("school_code")} placeholder="School code from your principal / campus head" autoCapitalize="characters" style={inp} />
+              )}
+              <div style={note}>
+                {f.school_name_s.trim()
+                  ? "By entering a school code you agree that your school can see your progress, XP and quiz results. The school approves your request."
+                  : "No school? Leave the school name empty. You will be a personal student and can join a school later."}
+              </div>
+            </div>
+          )}
+
+          {mode === "signup" && accountType === "school_owner" && (
+            <div>
+              <input value={f.full_name} onChange={setField("full_name")} placeholder="Your full name" style={inp} />
+              <input value={f.school_name} onChange={setField("school_name")} placeholder="School name" style={inp} />
+              <input value={f.campus_name} onChange={setField("campus_name")} placeholder="Campus name (e.g. Main Campus)" style={inp} />
+              <div style={{display:"flex",gap:8}}>
+                <input value={f.city} onChange={setField("city")} placeholder="City" style={inp} />
+                <input value={f.area} onChange={setField("area")} placeholder="Area" style={inp} />
+              </div>
+              <input value={f.campus_students} onChange={setField("campus_students")} placeholder="Students in this campus" inputMode="numeric" style={inp} />
+              <input value={f.total_students} onChange={setField("total_students")} placeholder="Total students in all campuses (optional)" inputMode="numeric" style={inp} />
+              <div style={note}>Your school starts on a free trial (up to 30 students). You can add more campuses later from your school dashboard.</div>
+            </div>
+          )}
+
           <div style={{position:"relative"}}>
             <input value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (6+ chars)"
               type={showPw ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false}
@@ -556,7 +608,6 @@ function AuthScreen({ onAuthed }) {
               {showPw ? "Hide" : "Show"}
             </button>
           </div>
-
 
           {error && <div style={{color:"#EF4444",fontSize:13,marginBottom:12,background:"#2E0A0A",padding:"8px 12px",borderRadius:8}}>{error}</div>}
           {info && <div style={{color:"#4ADE80",fontSize:13,marginBottom:12,background:"#0A2318",padding:"8px 12px",borderRadius:8}}>{info}</div>}
@@ -592,6 +643,7 @@ function AuthScreen({ onAuthed }) {
     </div>
   );
 }
+
 
 // ─── MINI COMPONENTS ─────────────────────────────────────────────────────────
 function XPToast({ amount, diff, onDone }) {
@@ -1650,7 +1702,7 @@ function ClassroomScreen({ classId, mode, onExit }) {
     </div>
   );
 }
-// ─── SCHOOL DASHBOARD (paste this block just above "function AppInner() {") ───
+// ─── SCHOOL DASHBOARD v2: replace the old school block (from "async function schoolApi" to the end of JoinSchool) with this ───
 async function schoolApi(body) {
   const { data: sess } = await supabase.auth.getSession();
   const token = sess && sess.session ? sess.session.access_token : null;
@@ -1683,7 +1735,7 @@ function SchoolDashboard({ onBack }) {
   const [msg, setMsg] = useState("");
   const [detail, setDetail] = useState(null);
   const [cls, setCls] = useState({});
-  const [newCampus, setNewCampus] = useState("");
+  const [newCampus, setNewCampus] = useState({ name: "", city: "", area: "", student_count: "" });
   const [staff, setStaff] = useState({ username: "", role: "teacher", campus_id: "", class_name: "" });
 
   const load = useCallback(async () => {
@@ -1722,6 +1774,7 @@ function SchoolDashboard({ onBack }) {
             <h1 style={{ fontSize: 26, margin: "0 0 4px" }}>🏫 {data.school.name}</h1>
             <div style={{ color: "#55557A", fontSize: 13, marginBottom: 18 }}>
               {data.role === "owner" ? "Owner" : data.role === "campus_head" ? "Campus head" : "Teacher" + (data.class_name ? " · class " + data.class_name : "")}
+              {" · "}Plan: {data.school.plan} · {data.school.used}/{data.school.student_limit} students
             </div>
 
             {data.campuses.length > 1 && (
@@ -1745,7 +1798,7 @@ function SchoolDashboard({ onBack }) {
                 <div style={SCH.head}>Waiting for approval</div>
                 {pending.map(s => (
                   <div key={s.member_id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "8px 0", borderTop: "1px solid #2A2A3E" }}>
-                    <div style={{ flex: "1 1 140px" }}><b>@{s.username}</b><div style={{ fontSize: 12, color: "#55557A" }}>{s.campus_name}</div></div>
+                    <div style={{ flex: "1 1 140px" }}><b>{s.full_name ? s.full_name + " " : ""}@{s.username}</b><div style={{ fontSize: 12, color: "#55557A" }}>{s.campus_name}</div></div>
                     <input placeholder="Class (e.g. O Level A)" value={cls[s.member_id] || ""} onChange={e => setCls(c => ({ ...c, [s.member_id]: e.target.value }))} style={{ ...SCH.input, width: 150 }} />
                     <button style={SCH.btn("#22C55E")} onClick={() => act({ action: "approve", member_id: s.member_id, class_name: cls[s.member_id] || "" }, "Student approved.")}>Approve</button>
                     <button style={SCH.btn("#7F1D1D")} onClick={() => act({ action: "remove", member_id: s.member_id }, "Request removed.")}>Reject</button>
@@ -1764,7 +1817,7 @@ function SchoolDashboard({ onBack }) {
               {active.map(s => (
                 <div key={s.member_id} onClick={() => openDetail(s)} style={{ padding: "10px 0", borderTop: "1px solid #2A2A3E", cursor: "pointer" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                    <b>@{s.username}</b>
+                    <b>{s.full_name ? s.full_name + " " : ""}<span style={{ fontWeight: s.full_name ? 400 : 700, color: s.full_name ? "#8888AA" : "inherit" }}>@{s.username}</span></b>
                     <span style={{ fontSize: 12, color: "#8888AA" }}>{s.class_name || "No class"}{data.campuses.length > 1 ? " · " + s.campus_name : ""}</span>
                   </div>
                   <div style={{ fontSize: 12, color: "#A0A0C0", marginTop: 4 }}>
@@ -1788,15 +1841,19 @@ function SchoolDashboard({ onBack }) {
                 {data.campuses.map(c => (
                   <div key={c.id} style={{ padding: "8px 0", borderTop: "1px solid #2A2A3E" }}>
                     <div><b>{c.name}</b> · code <b style={{ color: "#93C5FD" }}>{c.code}</b></div>
+                    <div style={{ fontSize: 12, color: "#8888AA" }}>{[c.area, c.city].filter(Boolean).join(", ")}{c.student_count ? " · about " + c.student_count + " students" : ""}</div>
                     <div style={{ fontSize: 12, color: "#55557A", wordBreak: "break-all", margin: "4px 0 6px" }}>{origin}/join/{c.code}</div>
                     <button style={{ ...SCH.btn("#3A3A55"), padding: "4px 10px", fontSize: 12 }} onClick={() => copy(origin + "/join/" + c.code)}>Copy link</button>{" "}
                     <button style={{ ...SCH.btn("#3A3A55"), padding: "4px 10px", fontSize: 12 }} onClick={() => copy(c.code)}>Copy code</button>
                   </div>
                 ))}
                 {data.role === "owner" && (
-                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                    <input placeholder="New campus name" value={newCampus} onChange={e => setNewCampus(e.target.value)} style={{ ...SCH.input, flex: 1 }} />
-                    <button style={SCH.btn("#8B5CF6")} onClick={async () => { if (await act({ action: "add_campus", name: newCampus }, "Campus added.")) setNewCampus(""); }}>Add campus</button>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
+                    <input placeholder="New campus name" value={newCampus.name} onChange={e => setNewCampus(n => ({ ...n, name: e.target.value }))} style={{ ...SCH.input, flex: "1 1 150px" }} />
+                    <input placeholder="City" value={newCampus.city} onChange={e => setNewCampus(n => ({ ...n, city: e.target.value }))} style={{ ...SCH.input, width: 110 }} />
+                    <input placeholder="Area" value={newCampus.area} onChange={e => setNewCampus(n => ({ ...n, area: e.target.value }))} style={{ ...SCH.input, width: 110 }} />
+                    <input placeholder="Students" inputMode="numeric" value={newCampus.student_count} onChange={e => setNewCampus(n => ({ ...n, student_count: e.target.value }))} style={{ ...SCH.input, width: 90 }} />
+                    <button style={SCH.btn("#8B5CF6")} onClick={async () => { if (await act({ action: "add_campus", ...newCampus }, "Campus added.")) setNewCampus({ name: "", city: "", area: "", student_count: "" }); }}>Add campus</button>
                   </div>
                 )}
               </div>
@@ -1865,6 +1922,8 @@ function JoinSchool({ onBack }) {
   const [code, setCode] = useState(() => localStorage.getItem("nsm_join_code") || "");
   const [me, setMe] = useState(undefined);
   const [consent, setConsent] = useState(false);
+  const [fullName, setFullName] = useState("");
+  const [klass, setKlass] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
@@ -1879,7 +1938,7 @@ function JoinSchool({ onBack }) {
     if (busy) return;
     setBusy(true); setErr(""); setMsg("");
     try {
-      await schoolApi({ action: "join", code, consent });
+      await schoolApi({ action: "join", code, consent, full_name: fullName, class_name: klass });
       localStorage.removeItem("nsm_join_code");
       setMsg("Request sent. Your school will approve you soon.");
       await load();
@@ -1914,6 +1973,8 @@ function JoinSchool({ onBack }) {
           <div style={SCH.card}>
             <div style={SCH.head}>Enter your school code</div>
             <input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="e.g. ABC-4K9Q" style={{ ...SCH.input, width: "100%", marginBottom: 12 }} />
+            <input value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your full name" style={{ ...SCH.input, width: "100%", marginBottom: 10 }} />
+            <input value={klass} onChange={e => setKlass(e.target.value)} placeholder="Your class (e.g. O Level Year 10)" style={{ ...SCH.input, width: "100%", marginBottom: 12 }} />
             <label style={{ display: "flex", gap: 8, fontSize: 13, color: "#A0A0C0", lineHeight: 1.45, marginBottom: 14, cursor: "pointer" }}>
               <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} style={{ marginTop: 3 }} />
               <span>I understand that my school (principal, campus head and my class teacher) will be able to see my progress, XP and quiz results.</span>
@@ -1927,6 +1988,8 @@ function JoinSchool({ onBack }) {
     </div>
   );
 }
+
+
 
 
 function AppInner() {
@@ -1967,12 +2030,15 @@ function AppInner() {
     if (m) { localStorage.setItem("nsm_join_code", m[1].toUpperCase()); window.history.replaceState({}, "", "/"); }
   }, []);
 
-  useEffect(() => {
+   useEffect(() => {
     if (!userId) { setSchoolMember(null); return; }
-    schoolApi({ action: "me" }).then(r => setSchoolMember(r.member || null)).catch(() => {});
+    schoolApi({ action: "setup" }).then(r => {
+      setSchoolMember(r.member || null);
+      if (r.notice) alert(r.notice);
+      if (r.created) setView("school");
+    }).catch(() => {});
     if (localStorage.getItem("nsm_join_code")) setView("join");
   }, [userId]);
-
   CURRENT_PLAN = profile && profile.plan ? profile.plan : "free";
 
   const clearUser = useCallback(() => {
