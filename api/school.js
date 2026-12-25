@@ -55,12 +55,15 @@ const todayMinus = (d) => new Date(Date.now() - d * 86400000).toISOString().slic
 async function myMembership(uid) {
   return list(await sb(`school_members?user_id=eq.${uid}&select=*`))[0] || null;
 }
+async function studentCount(schoolId) {
+  return list(await sb(`school_members?school_id=eq.${schoolId}&role=eq.student&select=id&limit=5000`)).length;
+}
 async function staffContext(uid) {
   const m = await myMembership(uid);
   if (!m || m.status !== "active" || m.role === "student") fail(403, "You do not have access to a school dashboard.");
-  const school = list(await sb(`schools?id=eq.${m.school_id}&select=id,name`))[0];
+  const school = list(await sb(`schools?id=eq.${m.school_id}&select=id,name,plan,student_limit`))[0];
   if (!school) fail(404, "School not found.");
-  const campuses = list(await sb(`school_campuses?school_id=eq.${m.school_id}&select=id,name,code&order=created_at.asc`));
+  const campuses = list(await sb(`school_campuses?school_id=eq.${m.school_id}&select=id,name,code,city,area,student_count&order=created_at.asc`));
   const allowed = m.role === "owner" ? campuses : campuses.filter(c => c.id === m.campus_id);
   return { m, school, campuses, allowed };
 }
@@ -82,7 +85,7 @@ async function dashboard(uid, b) {
   const want = clip(b.campus_id, 40);
   if (UUID.test(want) && ids.includes(want)) ids = [want];
 
-  let q = `school_members?school_id=eq.${m.school_id}&campus_id=${inList(ids)}&role=eq.student&select=id,user_id,campus_id,class_name,status,created_at&order=created_at.desc&limit=1000`;
+  let q = `school_members?school_id=eq.${m.school_id}&campus_id=${inList(ids)}&role=eq.student&select=id,user_id,campus_id,full_name,class_name,status,created_at&order=created_at.desc&limit=1000`;
   if (m.role === "teacher") q += m.class_name ? `&status=eq.active&class_name=eq.${encodeURIComponent(m.class_name)}` : "&id=eq.00000000-0000-0000-0000-000000000000";
   const rows = list(await sb(q));
 
@@ -110,7 +113,7 @@ async function dashboard(uid, b) {
     const lastUse = us.reduce((mx, x) => (x.day > mx ? x.day : mx), "");
     const last = lastQuiz > lastUse ? lastQuiz : lastUse;
     return {
-      member_id: r.id, username: p.username || "unknown", class_name: r.class_name || "",
+      member_id: r.id, username: p.username || "unknown", full_name: r.full_name || "", class_name: r.class_name || "",
       campus_id: r.campus_id, campus_name: campusName[r.campus_id] || "", status: r.status,
       joined: String(r.created_at).slice(0, 10),
       xp: Number(prog.xp) || 0, solved, quizzes: qs.length,
@@ -121,8 +124,9 @@ async function dashboard(uid, b) {
   });
 
   return {
-    role: m.role, class_name: m.class_name || "", school: { id: school.id, name: school.name },
-    campuses: allowed.map(c => ({ id: c.id, name: c.name, code: m.role === "teacher" ? undefined : c.code })),
+    role: m.role, class_name: m.class_name || "",
+    school: { id: school.id, name: school.name, plan: school.plan, student_limit: school.student_limit, used: await studentCount(school.id) },
+    campuses: allowed.map(c => ({ id: c.id, name: c.name, city: c.city, area: c.area, student_count: c.student_count, code: m.role === "teacher" ? undefined : c.code })),
     students,
     summary: {
       active: students.filter(s => s.status === "active").length,
@@ -175,11 +179,20 @@ async function addCampus(uid, b) {
   if (ctx.m.role !== "owner") fail(403, "Only the school owner can add campuses.");
   const name = clip(b.name, 60).trim();
   if (name.length < 2) fail(400, "Enter a campus name.");
-  const prefix = (ctx.school.name.replace(/[^a-z]/gi, "").slice(0, 3).toUpperCase() || "SCH");
+  const c = await createCampus(ctx.school.id, ctx.school.name, name, b.city, b.area, b.student_count);
+  return { ok: true, code: c.code };
+}
+
+async function createCampus(schoolId, schoolName, name, city, area, count) {
+  const prefix = (String(schoolName).replace(/[^a-z]/gi, "").slice(0, 3).toUpperCase() || "SCH");
+  const n = parseInt(count, 10);
   for (let i = 0; i < 5; i++) {
     const code = `${prefix}-${randCode(4)}`;
-    const r = await sb("school_campuses", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ school_id: ctx.school.id, name, code }) });
-    if (r.ok) return { ok: true, code };
+    const r = await sb("school_campuses", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({
+      school_id: schoolId, name, code, city: clip(city, 60).trim() || null, area: clip(area, 80).trim() || null,
+      student_count: Number.isFinite(n) && n > 0 && n < 100000 ? n : null
+    }) });
+    if (r.ok && Array.isArray(r.data) && r.data[0]) return r.data[0];
   }
   fail(500, "Could not create the campus. Please try again.");
 }
@@ -219,11 +232,49 @@ async function join(uid, b) {
   if (await myMembership(uid)) fail(409, "You already belong to a school.");
   const c = list(await sb(`school_campuses?code=eq.${code}&select=id,school_id,name`))[0];
   if (!c) fail(404, "This school code was not found. Check it and try again.");
+  const sch = list(await sb(`schools?id=eq.${c.school_id}&select=plan,student_limit`))[0];
+  if (!sch || sch.plan === "expired") fail(403, "This school's plan is not active. Please contact your school.");
+  if ((await studentCount(c.school_id)) >= sch.student_limit) fail(403, "This school has reached its student limit. Please contact your school.");
   const r = await sb("school_members", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
-    school_id: c.school_id, campus_id: c.id, user_id: uid, role: "student", status: "pending"
+    school_id: c.school_id, campus_id: c.id, user_id: uid, role: "student", status: "pending",
+    full_name: clip(b.full_name, 60).trim() || null, class_name: clip(b.class_name, 40).trim() || null
   }) });
   if (!r.ok) fail(500, "Could not send your request. Please try again.");
   return { ok: true };
+}
+
+async function setup(uid, user) {
+  const existing = await me(uid);
+  if (existing.member) return existing;
+  const meta = (user && user.user_metadata) || {};
+  if (meta.account_type === "school_owner") {
+    const sname = clip(meta.school_name, 80).trim();
+    const cname = clip(meta.campus_name, 60).trim();
+    if (sname.length < 2 || cname.length < 2) return { member: null };
+    const sr = await sb("schools", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({
+      name: sname, owner_id: uid, total_students: parseInt(meta.total_students, 10) > 0 ? parseInt(meta.total_students, 10) : null
+    }) });
+    const school = sr.ok && Array.isArray(sr.data) ? sr.data[0] : null;
+    if (!school) return { member: null, notice: "Could not create your school. Please contact support." };
+    let campus;
+    try { campus = await createCampus(school.id, sname, cname, meta.city, meta.area, meta.campus_students); }
+    catch (e) { await sb(`schools?id=eq.${school.id}`, { method: "DELETE" }); throw e; }
+    const mr = await sb("school_members", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({
+      school_id: school.id, campus_id: campus.id, user_id: uid, role: "owner", status: "active", full_name: clip(meta.full_name, 60).trim() || null
+    }) });
+    if (!mr.ok) { await sb(`schools?id=eq.${school.id}`, { method: "DELETE" }); return { member: null, notice: "Could not create your school. Please contact support." }; }
+    return { ...(await me(uid)), created: true };
+  }
+  if (meta.account_type === "student" && clip(meta.school_code, 30).trim()) {
+    try {
+      await join(uid, { code: meta.school_code, consent: true, full_name: meta.full_name, class_name: meta.class_name });
+    } catch (e) {
+      if (e instanceof HttpError) return { member: null, notice: `${e.message} You can use Math Mind as a personal student and join a school later from "Join school".` };
+      throw e;
+    }
+    return await me(uid);
+  }
+  return { member: null };
 }
 
 async function leave(uid) {
@@ -243,6 +294,7 @@ export default async function handler(req, res) {
   try {
     switch (b.action) {
       case "me": return res.status(200).json(await me(uid));
+      case "setup": return res.status(200).json(await setup(uid, auth.user));
       case "join": return res.status(200).json(await join(uid, b));
       case "leave": return res.status(200).json(await leave(uid));
       case "dashboard": return res.status(200).json(await dashboard(uid, b));
