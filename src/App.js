@@ -1728,6 +1728,65 @@ const SCH = {
   ok: { background: "#0A2318", color: "#4ADE80", borderRadius: 10, padding: "9px 12px", fontSize: 13, marginBottom: 12 }
 };
 
+const SCHOOL_PLANS = [
+  { id: "small", name: "Small", price: "$100", color: "#3B82F6", students: 150, pool: "7,100 questions · 280 AI quizzes · 6,100 AI Teacher chats" },
+  { id: "medium", name: "Medium", price: "$199", color: "#A855F7", students: 300, pool: "13,400 questions · 600 AI quizzes · 13,400 AI Teacher chats" },
+  { id: "large", name: "Large", price: "$399", color: "#F59E0B", students: 500, pool: "26,900 questions · 1,200 AI quizzes · 26,900 AI Teacher chats" },
+];
+const SCHOOL_PLAN_FEATURES = [
+  "20 questions per day for every student",
+  "AI Quiz: up to 10 per student each month",
+  "AI Teacher: 5 chats per day for every student",
+  "3 free hints per day and see the right step",
+  "No ads",
+  "Dashboards for the principal, campus heads and teachers",
+];
+
+function UsageBar({ label, used, limit }) {
+  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#A0A0C0", marginBottom: 4 }}>
+        <span>{label}</span><span>{used.toLocaleString()} / {limit.toLocaleString()}</span>
+      </div>
+      <div style={{ background: "#0E0E1C", borderRadius: 99, height: 8, overflow: "hidden" }}>
+        <div style={{ width: pct + "%", height: "100%", background: pct > 90 ? "#EF4444" : "#3B82F6" }} />
+      </div>
+    </div>
+  );
+}
+
+function SchoolPlanCard({ school, onRequest }) {
+  const u = school.usage || { questions: 0, quizzes: 0, chats: 0 };
+  return (
+    <div style={SCH.card}>
+      <div style={SCH.head}>School plan: <span style={{ color: "#E8E8F5" }}>{school.plan === "trial" ? "Free trial" : school.plan}</span></div>
+      <UsageBar label="Students" used={school.used} limit={school.student_limit} />
+      <UsageBar label="Questions this month" used={u.questions} limit={school.q_limit} />
+      <UsageBar label="AI quizzes this month" used={u.quizzes} limit={school.quiz_limit} />
+      <UsageBar label="AI Teacher chats this month" used={u.chats} limit={school.chat_limit} />
+      <div style={{ fontSize: 13, color: "#8888AA", margin: "16px 0 10px", fontWeight: 700 }}>Choose a plan (per month)</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 10 }}>
+        {SCHOOL_PLANS.map(p => (
+          <div key={p.id} style={{ background: "#12121F", border: `2px solid ${school.plan === p.id ? p.color : "#2E2E45"}`, borderRadius: 14, padding: "14px" }}>
+            <div style={{ fontWeight: 800, color: p.color }}>{p.name}</div>
+            <div style={{ fontSize: 26, fontWeight: 900, margin: "4px 0" }}>{p.price}<span style={{ fontSize: 12, color: "#55557A" }}> / month</span></div>
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Up to {p.students} students</div>
+            <ul style={{ margin: "0 0 8px", paddingLeft: 16, fontSize: 12, color: "#C0C0DC", lineHeight: 1.6 }}>
+              {SCHOOL_PLAN_FEATURES.map(f => <li key={f}>{f}</li>)}
+            </ul>
+            <div style={{ fontSize: 11, color: "#8888AA", marginBottom: 10 }}>School monthly pool: {p.pool}</div>
+            {school.plan === p.id
+              ? <div style={{ fontSize: 12, color: "#4ADE80", fontWeight: 700 }}>Current plan</div>
+              : <button style={{ ...SCH.btn(p.color), width: "100%" }} onClick={() => onRequest(p.id)}>Request {p.name}</button>}
+          </div>
+        ))}
+      </div>
+      <div style={{ fontSize: 11, color: "#55557A", marginTop: 10 }}>After you request a plan we contact you with payment details and then activate it.</div>
+    </div>
+  );
+}
+
 function SchoolDashboard({ onBack }) {
   const [data, setData] = useState(null);
   const [campus, setCampus] = useState("");
@@ -1792,6 +1851,10 @@ function SchoolDashboard({ onBack }) {
                 </div>
               ))}
             </div>
+
+            {data.role === "owner" && (
+              <SchoolPlanCard school={data.school} onRequest={(p) => act({ action: "request_plan", plan: p }, "Plan request sent. We will contact you shortly.")} />
+            )}
 
             {manage && pending.length > 0 && (
               <div style={SCH.card}>
