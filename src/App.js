@@ -1650,6 +1650,284 @@ function ClassroomScreen({ classId, mode, onExit }) {
     </div>
   );
 }
+// ─── SCHOOL DASHBOARD (paste this block just above "function AppInner() {") ───
+async function schoolApi(body) {
+  const { data: sess } = await supabase.auth.getSession();
+  const token = sess && sess.session ? sess.session.access_token : null;
+  if (!token) throw new Error("Your session has expired. Please sign in again.");
+  const res = await fetch("/api/school", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Request failed.");
+  return data;
+}
+
+const SCH = {
+  page: { minHeight: "100vh", background: "#0E0E1C", color: "#E8E8F5", fontFamily: "system-ui,sans-serif" },
+  wrap: { maxWidth: 820, margin: "0 auto", padding: "24px 18px" },
+  card: { background: "#1C1C2E", border: "1px solid #2E2E45", borderRadius: 16, padding: "16px 18px", marginBottom: 14 },
+  input: { background: "#12121F", border: "1px solid #2E2E45", borderRadius: 10, padding: "10px 12px", color: "#E8E8F5", fontSize: 14, outline: "none", minWidth: 0 },
+  btn: (c) => ({ background: c || "#3B82F6", border: "none", borderRadius: 10, padding: "9px 14px", color: "#fff", fontWeight: 700, fontSize: 13, cursor: "pointer" }),
+  head: { fontSize: 13, color: "#8888AA", fontWeight: 700, marginBottom: 10 },
+  err: { background: "#2E0A0A", color: "#EF4444", borderRadius: 10, padding: "9px 12px", fontSize: 13, marginBottom: 12 },
+  ok: { background: "#0A2318", color: "#4ADE80", borderRadius: 10, padding: "9px 12px", fontSize: 13, marginBottom: 12 }
+};
+
+function SchoolDashboard({ onBack }) {
+  const [data, setData] = useState(null);
+  const [campus, setCampus] = useState("");
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [detail, setDetail] = useState(null);
+  const [cls, setCls] = useState({});
+  const [newCampus, setNewCampus] = useState("");
+  const [staff, setStaff] = useState({ username: "", role: "teacher", campus_id: "", class_name: "" });
+
+  const load = useCallback(async () => {
+    try { setData(await schoolApi({ action: "dashboard", campus_id: campus })); setErr(""); }
+    catch (e) { setErr(e.message || "Could not load the dashboard."); }
+  }, [campus]);
+  useEffect(() => { load(); }, [load]);
+
+  async function act(body, okMsg) {
+    setMsg(""); setErr("");
+    try { await schoolApi(body); setMsg(okMsg); await load(); return true; }
+    catch (e) { setErr(e.message || "Something went wrong."); return false; }
+  }
+  async function openDetail(m) {
+    try { setDetail(await schoolApi({ action: "student_detail", member_id: m.member_id })); }
+    catch (e) { setErr(e.message || "Could not load this student."); }
+  }
+  function copy(text) {
+    try { navigator.clipboard.writeText(text); setMsg("Copied."); } catch (e) { setMsg(text); }
+  }
+
+  const manage = data && (data.role === "owner" || data.role === "campus_head");
+  const pending = data ? data.students.filter(s => s.status === "pending") : [];
+  const active = data ? data.students.filter(s => s.status === "active") : [];
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+
+  return (
+    <div style={SCH.page}>
+      <div style={SCH.wrap}>
+        <button onClick={onBack} style={{ background: "none", border: "none", color: "#55557A", cursor: "pointer", fontSize: 14, padding: 0, marginBottom: 16 }}>← Home</button>
+        {err && <div style={SCH.err}>{err}</div>}
+        {msg && <div style={SCH.ok}>{msg}</div>}
+        {!data && !err && <div style={{ color: "#8888AA" }}>Loading…</div>}
+        {data && (
+          <div>
+            <h1 style={{ fontSize: 26, margin: "0 0 4px" }}>🏫 {data.school.name}</h1>
+            <div style={{ color: "#55557A", fontSize: 13, marginBottom: 18 }}>
+              {data.role === "owner" ? "Owner" : data.role === "campus_head" ? "Campus head" : "Teacher" + (data.class_name ? " · class " + data.class_name : "")}
+            </div>
+
+            {data.campuses.length > 1 && (
+              <select value={campus} onChange={e => setCampus(e.target.value)} style={{ ...SCH.input, marginBottom: 14, width: "100%" }}>
+                <option value="">All campuses</option>
+                {data.campuses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            )}
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, marginBottom: 14 }}>
+              {[["Students", data.summary.active], ["Active this week", data.summary.active_7d], ["Pending", data.summary.pending]].map(([l, v]) => (
+                <div key={l} style={{ ...SCH.card, marginBottom: 0, textAlign: "center" }}>
+                  <div style={{ fontSize: 26, fontWeight: 900 }}>{v}</div>
+                  <div style={{ fontSize: 12, color: "#8888AA" }}>{l}</div>
+                </div>
+              ))}
+            </div>
+
+            {manage && pending.length > 0 && (
+              <div style={SCH.card}>
+                <div style={SCH.head}>Waiting for approval</div>
+                {pending.map(s => (
+                  <div key={s.member_id} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", padding: "8px 0", borderTop: "1px solid #2A2A3E" }}>
+                    <div style={{ flex: "1 1 140px" }}><b>@{s.username}</b><div style={{ fontSize: 12, color: "#55557A" }}>{s.campus_name}</div></div>
+                    <input placeholder="Class (e.g. O Level A)" value={cls[s.member_id] || ""} onChange={e => setCls(c => ({ ...c, [s.member_id]: e.target.value }))} style={{ ...SCH.input, width: 150 }} />
+                    <button style={SCH.btn("#22C55E")} onClick={() => act({ action: "approve", member_id: s.member_id, class_name: cls[s.member_id] || "" }, "Student approved.")}>Approve</button>
+                    <button style={SCH.btn("#7F1D1D")} onClick={() => act({ action: "remove", member_id: s.member_id }, "Request removed.")}>Reject</button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={SCH.card}>
+              <div style={SCH.head}>Students ({active.length})</div>
+              {active.length === 0 && (
+                <div style={{ color: "#55557A", fontSize: 13 }}>
+                  {data.role === "teacher" && !data.class_name ? "No class is assigned to you yet. Ask the principal or campus head to assign one." : "No students yet. Share a join code or link below so students can join."}
+                </div>
+              )}
+              {active.map(s => (
+                <div key={s.member_id} onClick={() => openDetail(s)} style={{ padding: "10px 0", borderTop: "1px solid #2A2A3E", cursor: "pointer" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <b>@{s.username}</b>
+                    <span style={{ fontSize: 12, color: "#8888AA" }}>{s.class_name || "No class"}{data.campuses.length > 1 ? " · " + s.campus_name : ""}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: "#A0A0C0", marginTop: 4 }}>
+                    {s.xp} XP · {s.solved} solved · {s.quizzes} quizzes{s.avg !== null ? ` (avg ${s.avg}%)` : ""} · {s.week_questions} questions this week · last active {s.last_active || "never"}
+                  </div>
+                  {manage && (
+                    <div style={{ marginTop: 6 }} onClick={e => e.stopPropagation()}>
+                      <button style={{ ...SCH.btn("#3A3A55"), padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => { const v = window.prompt("Class name for @" + s.username, s.class_name || ""); if (v !== null) act({ action: "set_class", member_id: s.member_id, class_name: v }, "Class updated."); }}>Set class</button>{" "}
+                      <button style={{ ...SCH.btn("#7F1D1D"), padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => { if (window.confirm("Remove @" + s.username + " from the school?")) act({ action: "remove", member_id: s.member_id }, "Student removed."); }}>Remove</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {manage && (
+              <div style={SCH.card}>
+                <div style={SCH.head}>Join codes and links</div>
+                {data.campuses.map(c => (
+                  <div key={c.id} style={{ padding: "8px 0", borderTop: "1px solid #2A2A3E" }}>
+                    <div><b>{c.name}</b> · code <b style={{ color: "#93C5FD" }}>{c.code}</b></div>
+                    <div style={{ fontSize: 12, color: "#55557A", wordBreak: "break-all", margin: "4px 0 6px" }}>{origin}/join/{c.code}</div>
+                    <button style={{ ...SCH.btn("#3A3A55"), padding: "4px 10px", fontSize: 12 }} onClick={() => copy(origin + "/join/" + c.code)}>Copy link</button>{" "}
+                    <button style={{ ...SCH.btn("#3A3A55"), padding: "4px 10px", fontSize: 12 }} onClick={() => copy(c.code)}>Copy code</button>
+                  </div>
+                ))}
+                {data.role === "owner" && (
+                  <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                    <input placeholder="New campus name" value={newCampus} onChange={e => setNewCampus(e.target.value)} style={{ ...SCH.input, flex: 1 }} />
+                    <button style={SCH.btn("#8B5CF6")} onClick={async () => { if (await act({ action: "add_campus", name: newCampus }, "Campus added.")) setNewCampus(""); }}>Add campus</button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {manage && (
+              <div style={SCH.card}>
+                <div style={SCH.head}>Add a teacher or campus head</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  <input placeholder="Their username" value={staff.username} onChange={e => setStaff(s => ({ ...s, username: e.target.value }))} style={{ ...SCH.input, flex: "1 1 140px" }} />
+                  {data.role === "owner" && (
+                    <select value={staff.role} onChange={e => setStaff(s => ({ ...s, role: e.target.value }))} style={SCH.input}>
+                      <option value="teacher">Teacher</option>
+                      <option value="campus_head">Campus head</option>
+                    </select>
+                  )}
+                  {data.role === "owner" && (
+                    <select value={staff.campus_id} onChange={e => setStaff(s => ({ ...s, campus_id: e.target.value }))} style={SCH.input}>
+                      <option value="">Campus…</option>
+                      {data.campuses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  )}
+                  <input placeholder="Class (teachers)" value={staff.class_name} onChange={e => setStaff(s => ({ ...s, class_name: e.target.value }))} style={{ ...SCH.input, width: 130 }} />
+                  <button style={SCH.btn()} onClick={async () => { if (await act({ action: "add_staff", ...staff }, "Staff member added.")) setStaff({ username: "", role: "teacher", campus_id: "", class_name: "" }); }}>Add</button>
+                </div>
+                <div style={{ fontSize: 11, color: "#55557A", marginTop: 8 }}>The person must already have an account.</div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {detail && (
+        <div onClick={() => setDetail(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div onClick={e => e.stopPropagation()} style={{ ...SCH.card, maxWidth: 520, width: "100%", maxHeight: "85vh", overflowY: "auto", marginBottom: 0 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <b style={{ fontSize: 17 }}>@{detail.username}</b>
+              <button onClick={() => setDetail(null)} style={{ background: "none", border: "none", color: "#8888AA", fontSize: 20, cursor: "pointer" }}>×</button>
+            </div>
+            <div style={{ fontSize: 13, color: "#A0A0C0", margin: "6px 0 12px" }}>
+              {detail.xp} XP · Easy {detail.totalSolved.Easy || 0} · Medium {detail.totalSolved.Medium || 0} · Hard {detail.totalSolved.Hard || 0}
+            </div>
+            <div style={SCH.head}>Recent quizzes</div>
+            {detail.attempts.length === 0 && <div style={{ color: "#55557A", fontSize: 13 }}>No quizzes yet.</div>}
+            {detail.attempts.map((a, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, padding: "6px 0", borderTop: "1px solid #2A2A3E" }}>
+                <span>{String(a.created_at).slice(0, 10)} · {a.topic || a.chapter || a.book || "Quiz"}</span>
+                <b>{a.score == null ? "—" : `${a.score}/${a.total}`}</b>
+              </div>
+            ))}
+            <div style={{ ...SCH.head, marginTop: 14 }}>Questions per day (last 14 days)</div>
+            {detail.usage.length === 0 && <div style={{ color: "#55557A", fontSize: 13 }}>No activity yet.</div>}
+            {detail.usage.map((u, i) => (
+              <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, padding: "4px 0" }}>
+                <span>{u.day}</span><b>{u.questions}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JoinSchool({ onBack }) {
+  const [code, setCode] = useState(() => localStorage.getItem("nsm_join_code") || "");
+  const [me, setMe] = useState(undefined);
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+
+  const load = useCallback(async () => {
+    try { const r = await schoolApi({ action: "me" }); setMe(r.member); }
+    catch (e) { setErr(e.message || "Could not load."); setMe(null); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function submit() {
+    if (busy) return;
+    setBusy(true); setErr(""); setMsg("");
+    try {
+      await schoolApi({ action: "join", code, consent });
+      localStorage.removeItem("nsm_join_code");
+      setMsg("Request sent. Your school will approve you soon.");
+      await load();
+    } catch (e) { setErr(e.message || "Could not join."); }
+    setBusy(false);
+  }
+  async function leave() {
+    if (!window.confirm("Leave this school? It will no longer see your progress.")) return;
+    try { await schoolApi({ action: "leave" }); setMsg("You left the school."); await load(); }
+    catch (e) { setErr(e.message || "Could not leave."); }
+  }
+
+  return (
+    <div style={SCH.page}>
+      <div style={{ ...SCH.wrap, maxWidth: 460 }}>
+        <button onClick={onBack} style={{ background: "none", border: "none", color: "#55557A", cursor: "pointer", fontSize: 14, padding: 0, marginBottom: 16 }}>← Home</button>
+        <h1 style={{ fontSize: 24, margin: "0 0 14px" }}>🏫 My school</h1>
+        {err && <div style={SCH.err}>{err}</div>}
+        {msg && <div style={SCH.ok}>{msg}</div>}
+        {me === undefined && <div style={{ color: "#8888AA" }}>Loading…</div>}
+        {me && (
+          <div style={SCH.card}>
+            <div style={{ fontWeight: 800, fontSize: 17 }}>{me.school_name}</div>
+            <div style={{ color: "#A0A0C0", fontSize: 13, margin: "4px 0 10px" }}>{me.campus_name}{me.class_name ? " · " + me.class_name : ""}</div>
+            <div style={{ fontSize: 14, marginBottom: 12 }}>
+              {me.status === "pending" ? "⏳ Waiting for the school to approve your request." : "✅ You are a member of this school."}
+            </div>
+            {me.role === "student" && <button style={SCH.btn("#7F1D1D")} onClick={leave}>Leave school</button>}
+          </div>
+        )}
+        {me === null && (
+          <div style={SCH.card}>
+            <div style={SCH.head}>Enter your school code</div>
+            <input value={code} onChange={e => setCode(e.target.value.toUpperCase())} placeholder="e.g. ABC-4K9Q" style={{ ...SCH.input, width: "100%", marginBottom: 12 }} />
+            <label style={{ display: "flex", gap: 8, fontSize: 13, color: "#A0A0C0", lineHeight: 1.45, marginBottom: 14, cursor: "pointer" }}>
+              <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} style={{ marginTop: 3 }} />
+              <span>I understand that my school (principal, campus head and my class teacher) will be able to see my progress, XP and quiz results.</span>
+            </label>
+            <button style={{ ...SCH.btn(), width: "100%", padding: 12, opacity: busy || !consent || !code ? 0.5 : 1 }} disabled={busy || !consent || !code} onClick={submit}>
+              {busy ? "…" : "Send join request"}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 
 function AppInner() {
   const [username, setUsername] = useState(null);
@@ -1682,6 +1960,18 @@ function AppInner() {
   const [showReview, setShowReview] = useState(false);
   const [showTeacher, setShowTeacher] = useState(false);
   const [liveClass, setLiveClass] = useState(null);
+    const [schoolMember, setSchoolMember] = useState(null);
+
+  useEffect(() => {
+    const m = window.location.pathname.match(/^\/join\/([A-Za-z0-9-]{4,30})\/?$/);
+    if (m) { localStorage.setItem("nsm_join_code", m[1].toUpperCase()); window.history.replaceState({}, "", "/"); }
+  }, []);
+
+  useEffect(() => {
+    if (!userId) { setSchoolMember(null); return; }
+    schoolApi({ action: "me" }).then(r => setSchoolMember(r.member || null)).catch(() => {});
+    if (localStorage.getItem("nsm_join_code")) setView("join");
+  }, [userId]);
 
   CURRENT_PLAN = profile && profile.plan ? profile.plan : "free";
 
@@ -1840,7 +2130,8 @@ function AppInner() {
   }
   if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
   if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
-
+    if (view === "school") return <SchoolDashboard onBack={()=>setView("home")} />;
+  if (view === "join") return <JoinSchool onBack={()=>{ setView("home"); schoolApi({ action: "me" }).then(r => setSchoolMember(r.member || null)).catch(() => {}); }} />;
   if (view === "live") return <LiveDashboard username={username} onBack={()=>setView("home")} onOpen={(id, mode)=>{ setLiveClass({ id, mode }); setView("classroom"); }} />;
   if (view === "classroom" && liveClass) return <ClassroomScreen classId={liveClass.id} mode={liveClass.mode} onExit={()=>{ setLiveClass(null); setView("live"); }} />;
 
@@ -1864,7 +2155,10 @@ function AppInner() {
               style={{background:"#1C1C2E",border:"1px solid #3B82F6",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
               🧠 AI Quiz
             </button>
-           
+                       <button onClick={()=>setView(schoolMember && schoolMember.status === "active" && schoolMember.role !== "student" ? "school" : "join")}
+              style={{background:"#1C1C2E",border:"1px solid #22C55E",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
+              🏫 {schoolMember ? (schoolMember.role === "student" ? "My school" : "School") : "Join school"}
+            </button>
             {(!profile || profile.plan === "free" || profile.plan === "pro") && (
               <button onClick={()=>setView("pricing")}
                 style={{background:"#3B82F6",border:"none",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#fff",fontSize:13,fontWeight:700}}>
