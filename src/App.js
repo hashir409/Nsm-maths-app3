@@ -290,7 +290,7 @@ const PLANS = [
   { id: "pro", name: "Pro", price: "$7.99", color: "#3B82F6",
     features: ["15 questions per day", "3 hints per day + 20 bonus hints (one time)", "AI quiz generator (15 quizzes per month)", "Includes ads"] },
   { id: "plus", name: "Plus", price: "$12.99", color: "#A855F7", badge: "Best value",
-    features: ["Everything in Pro", "25 questions per day", "See the right step", "AI teacher explains the method and every step", "No ads"] },
+    features: ["Everything in Pro", "25 questions per day", "See the right step", "AI teacher: 5 chats per day", "No ads"] },
   { id: "live", name: "Live Class", price: "$39.99", color: "#F59E0B", soon: true,
     features: ["Everything in Plus", "Live classes with an approved teacher", "Teacher tracks your progress"] },
 ];
@@ -325,6 +325,7 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
   const [busy, setBusy] = useState("");
   const [syncMsg, setSyncMsg] = useState("");
   const [error, setError] = useState("");
+  const sm = useMySchool();
 
   async function refreshPlan() {
     setSyncMsg("Checking your subscription...");
@@ -381,6 +382,11 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
         <div style={{color:"#55557A",fontSize:14,marginBottom:20}}>
           You are on the <b style={{color:"#E8E8F5"}}>{PLAN_NAMES[plan] || "Free"}</b> plan{bonusHints > 0 ? ` · ${bonusHints} bonus hints left` : ""}. Cancel any time.
         </div>
+        {sm && sm.status === "active" && sm.school_plan && sm.school_plan !== "trial" && (
+          <div style={{background:"#0A2318",border:"1px solid #1B5C35",color:"#4ADE80",borderRadius:12,padding:"12px 14px",fontSize:14,marginBottom:16,lineHeight:1.5}}>
+            🏫 Your school <b>{sm.school_name}</b> has the <b>{sm.school_plan}</b> school plan: 20 questions per day, AI Quiz (10 per month), AI Teacher (5 chats per day), 3 hints per day, and no ads.
+          </div>
+        )}
         <div style={{marginBottom:16}}>
           <button onClick={refreshPlan}
             style={{background:"#1C1C2E",border:"1px solid #2E2E45",borderRadius:10,padding:"8px 14px",color:"#E8E8F5",cursor:"pointer",fontSize:13,fontWeight:600}}>
@@ -644,7 +650,6 @@ function AuthScreen({ onAuthed }) {
   );
 }
 
-
 // ─── MINI COMPONENTS ─────────────────────────────────────────────────────────
 function XPToast({ amount, diff, onDone }) {
   useEffect(() => { const t = setTimeout(onDone, 2200); return () => clearTimeout(t); }, [onDone]);
@@ -707,6 +712,7 @@ function DiffPicker({ val, onChange }) {
 
 function ProfileSettings({ plan, progress, onLogout }) {
   const KEY = "nsm_notif_prefs";
+  const sm = useMySchool();
   const [prefs, setPrefs] = useState(() => {
     try { return { study: true, classes: true, news: false, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; }
     catch (e) { return { study: true, classes: true, news: false }; }
@@ -726,6 +732,9 @@ function ProfileSettings({ plan, progress, onLogout }) {
       <div style={card}>
         <div style={head}>My Usage</div>
         <div style={row}><span>Current plan</span><b>{PLAN_NAMES[plan] || "Free"}</b></div>
+        {sm && sm.status === "active" && (
+          <div style={row}><span>School</span><b>{sm.school_name}{sm.school_plan && sm.school_plan !== "trial" ? " · " + sm.school_plan + " plan" : ""}</b></div>
+        )}
         <div style={row}><span>Questions solved</span><b>{solved}</b></div>
         <div style={row}><span>Total XP</span><b>{progress.xp}</b></div>
         <div style={{ ...row, borderBottom: "none" }}><span>Free hints left today</span><b>{hintsLeft} / {HINT_FREE}</b></div>
@@ -1702,7 +1711,7 @@ function ClassroomScreen({ classId, mode, onExit }) {
     </div>
   );
 }
-// ─── SCHOOL DASHBOARD v2: replace the old school block (from "async function schoolApi" to the end of JoinSchool) with this ───
+
 async function schoolApi(body) {
   const { data: sess } = await supabase.auth.getSession();
   const token = sess && sess.session ? sess.session.access_token : null;
@@ -2053,7 +2062,15 @@ function JoinSchool({ onBack }) {
 }
 
 
-
+function useMySchool() {
+  const [m, setM] = useState(null);
+  useEffect(() => {
+    let on = true;
+    schoolApi({ action: "me" }).then(r => { if (on) setM(r.member || null); }).catch(() => {});
+    return () => { on = false; };
+  }, []);
+  return m;
+}
 
 function AppInner() {
   const [username, setUsername] = useState(null);
@@ -2086,14 +2103,14 @@ function AppInner() {
   const [showReview, setShowReview] = useState(false);
   const [showTeacher, setShowTeacher] = useState(false);
   const [liveClass, setLiveClass] = useState(null);
-    const [schoolMember, setSchoolMember] = useState(null);
+  const [schoolMember, setSchoolMember] = useState(null);
 
   useEffect(() => {
     const m = window.location.pathname.match(/^\/join\/([A-Za-z0-9-]{4,30})\/?$/);
     if (m) { localStorage.setItem("nsm_join_code", m[1].toUpperCase()); window.history.replaceState({}, "", "/"); }
   }, []);
 
-   useEffect(() => {
+  useEffect(() => {
     if (!userId) { setSchoolMember(null); return; }
     schoolApi({ action: "setup" }).then(r => {
       setSchoolMember(r.member || null);
@@ -2102,6 +2119,7 @@ function AppInner() {
     }).catch(() => {});
     if (localStorage.getItem("nsm_join_code")) setView("join");
   }, [userId]);
+
   CURRENT_PLAN = profile && profile.plan ? profile.plan : "free";
 
   const clearUser = useCallback(() => {
@@ -2259,8 +2277,9 @@ function AppInner() {
   }
   if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
   if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
-    if (view === "school") return <SchoolDashboard onBack={()=>setView("home")} />;
+  if (view === "school") return <SchoolDashboard onBack={()=>setView("home")} />;
   if (view === "join") return <JoinSchool onBack={()=>{ setView("home"); schoolApi({ action: "me" }).then(r => setSchoolMember(r.member || null)).catch(() => {}); }} />;
+
   if (view === "live") return <LiveDashboard username={username} onBack={()=>setView("home")} onOpen={(id, mode)=>{ setLiveClass({ id, mode }); setView("classroom"); }} />;
   if (view === "classroom" && liveClass) return <ClassroomScreen classId={liveClass.id} mode={liveClass.mode} onExit={()=>{ setLiveClass(null); setView("live"); }} />;
 
@@ -2279,12 +2298,12 @@ function AppInner() {
             <div style={{fontSize:10,letterSpacing:4,color:"#55557A",textTransform:"uppercase",marginBottom:6}}>NSM 8th Ed.</div>
             <h1 style={{fontSize:26,fontWeight:900,margin:0,letterSpacing:-1}}>Cambridge O Level</h1>
           </div>
-          <div style={{display:"flex",gap:8,alignItems:"center"}}>
+          <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",justifyContent:"flex-end"}}>
             <button onClick={()=>setView("quiz")}
               style={{background:"#1C1C2E",border:"1px solid #3B82F6",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
               🧠 AI Quiz
             </button>
-                       <button onClick={()=>setView(schoolMember && schoolMember.status === "active" && schoolMember.role !== "student" ? "school" : "join")}
+            <button onClick={()=>setView(schoolMember && schoolMember.status === "active" && schoolMember.role !== "student" ? "school" : "join")}
               style={{background:"#1C1C2E",border:"1px solid #22C55E",borderRadius:12,padding:"8px 14px",cursor:"pointer",color:"#E8E8F5",fontSize:13,fontWeight:700}}>
               🏫 {schoolMember ? (schoolMember.role === "student" ? "My school" : "School") : "Join school"}
             </button>
@@ -2563,7 +2582,7 @@ class ErrorBoundary extends React.Component {
 }
 
 
-const SITE_NAME = "NSM Maths";
+const SITE_NAME = "Math Mind";
 const SUPPORT_EMAIL = "hafizsmhashir228@gmail.com";
 const LEGAL_UPDATED = "24 December 2026";
 
