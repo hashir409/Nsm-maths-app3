@@ -326,6 +326,7 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
   const [syncMsg, setSyncMsg] = useState("");
   const [error, setError] = useState("");
   const sm = useMySchool();
+  const [schoolMsg, setSchoolMsg] = useState("");
 
   async function refreshPlan() {
     setSyncMsg("Checking your subscription...");
@@ -447,10 +448,18 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
               <div style={{fontSize:11,color:"#8888AA",marginBottom:12}}>School monthly pool: {sp.pool}</div>
               {sm && sm.school_plan === sp.id
                 ? <div style={{textAlign:"center",color:sp.color,fontWeight:700,fontSize:14}}>Your school's plan</div>
-                : <a href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("School " + sp.name + " plan")}`} style={{textAlign:"center",background:sp.color,borderRadius:12,padding:"12px",color:"#fff",fontWeight:800,fontSize:15,textDecoration:"none"}}>Get school plan</a>}
+                : <button onClick={async ()=>{
+                      if (sm && sm.role === "owner" && sm.status === "active") {
+                        try { const r = await schoolApi({ action: "checkout", plan: sp.id }); window.location.href = r.url; } catch (e) { setSchoolMsg(e.message); }
+                      } else {
+                        setSchoolMsg(`To buy a school plan, sign up with a School account (as the principal/owner) and subscribe from the School page. Questions? Email ${SUPPORT_EMAIL}.`);
+                      }
+                    }}
+                    style={{background:sp.color,border:"none",borderRadius:12,padding:"12px",color:"#fff",fontWeight:800,fontSize:15,cursor:"pointer"}}>Get school plan</button>}
             </div>
           ))}
         </div>
+        {schoolMsg && <div style={{marginTop:14,background:"#0A2318",border:"1px solid #1B5C35",color:"#4ADE80",borderRadius:12,padding:"12px 14px",fontSize:14,lineHeight:1.5}}>{schoolMsg}</div>}
         <div style={{textAlign:"center",color:"#33335A",fontSize:11,marginTop:20}}>
           Payments are handled securely by Polar. Prices in USD; taxes may apply.
         </div>
@@ -1805,11 +1814,13 @@ function SchoolPlanCard({ school, onRequest }) {
             <div style={{ fontSize: 11, color: "#8888AA", marginBottom: 10 }}>School monthly pool: {p.pool}</div>
             {school.plan === p.id
               ? <div style={{ fontSize: 12, color: "#4ADE80", fontWeight: 700 }}>Current plan</div>
-              : <button style={{ ...SCH.btn(p.color), width: "100%" }} onClick={() => onRequest(p.id)}>Request {p.name}</button>}
+              : (school.plan === "trial" || school.plan === "expired")
+                ? <button style={{ ...SCH.btn(p.color), width: "100%" }} onClick={() => onRequest(p.id)}>Subscribe {p.name}</button>
+                : <div style={{ fontSize: 11, color: "#55557A" }}>To change plan, email us.</div>}
           </div>
         ))}
       </div>
-      <div style={{ fontSize: 11, color: "#55557A", marginTop: 10 }}>After you request a plan we contact you with payment details and then activate it.</div>
+      <div style={{ fontSize: 11, color: "#55557A", marginTop: 10 }}>You pay on a secure Polar checkout and your plan activates automatically after payment.</div>
     </div>
   );
 }
@@ -1880,7 +1891,7 @@ function SchoolDashboard({ onBack }) {
             </div>
 
             {data.role === "owner" && (
-              <SchoolPlanCard school={data.school} onRequest={(p) => act({ action: "request_plan", plan: p }, "Plan request sent. We will contact you shortly.")} />
+              <SchoolPlanCard school={data.school} onRequest={async (p) => { try { const r = await schoolApi({ action: "checkout", plan: p }); window.location.href = r.url; } catch (e) { alert(e.message); } }} />
             )}
 
             {manage && pending.length > 0 && (
@@ -2126,6 +2137,7 @@ function AppInner() {
   useEffect(() => {
     const m = window.location.pathname.match(/^\/join\/([A-Za-z0-9-]{4,30})\/?$/);
     if (m) { localStorage.setItem("nsm_join_code", m[1].toUpperCase()); window.history.replaceState({}, "", "/"); }
+    if (new URLSearchParams(window.location.search).get("school_paid")) { window.history.replaceState({}, "", "/"); setView("school"); }
   }, []);
 
   useEffect(() => {
