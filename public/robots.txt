@@ -1,5 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /api/
 
-Sitemap: https://mathmind.vercel.app/sitemap.xml
+Sitemap: https://mathmind-olevel.vercel.app//sitemap.xml
