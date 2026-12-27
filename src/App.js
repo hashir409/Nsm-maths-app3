@@ -433,6 +433,24 @@ function PricingScreen({ plan, bonusHints, paid, onBack, onSync }) {
             );
           })}
         </div>
+        <div style={{margin:"34px 0 6px",fontSize:20,fontWeight:900}}>🏫 School plans</div>
+        <div style={{color:"#8888AA",fontSize:13,marginBottom:14}}>For schools, with dashboards for the principal, campus heads and teachers. Students get all of these features through their school.</div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:14}}>
+          {SCHOOL_PLANS.map(sp => (
+            <div key={sp.id} style={{background:"#1C1C2E",border:`2px solid ${sm && sm.school_plan === sp.id ? sp.color : "#2E2E45"}`,borderRadius:18,padding:"20px 18px",display:"flex",flexDirection:"column"}}>
+              <div style={{fontWeight:800,color:sp.color,fontSize:18}}>School {sp.name}</div>
+              <div style={{fontSize:34,fontWeight:900,margin:"6px 0 2px"}}>{sp.price}<span style={{color:"#55557A",fontSize:13}}> / month</span></div>
+              <div style={{fontSize:13,fontWeight:700,marginBottom:8}}>Up to {sp.students} students</div>
+              <ul style={{margin:"0 0 12px",paddingLeft:18,color:"#C0C0DC",fontSize:13,lineHeight:1.7,flex:1}}>
+                {SCHOOL_PLAN_FEATURES.map(f => <li key={f}>{f}</li>)}
+              </ul>
+              <div style={{fontSize:11,color:"#8888AA",marginBottom:12}}>School monthly pool: {sp.pool}</div>
+              {sm && sm.school_plan === sp.id
+                ? <div style={{textAlign:"center",color:sp.color,fontWeight:700,fontSize:14}}>Your school's plan</div>
+                : <a href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("School " + sp.name + " plan")}`} style={{textAlign:"center",background:sp.color,borderRadius:12,padding:"12px",color:"#fff",fontWeight:800,fontSize:15,textDecoration:"none"}}>Get school plan</a>}
+            </div>
+          ))}
+        </div>
         <div style={{textAlign:"center",color:"#33335A",fontSize:11,marginTop:20}}>
           Payments are handled securely by Polar. Prices in USD; taxes may apply.
         </div>
@@ -1722,7 +1740,7 @@ async function schoolApi(body) {
     body: JSON.stringify(body)
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Request failed.");
+  if (!res.ok) throw new Error(data.error || `School service error (HTTP ${res.status}). Please try again later.`);
   return data;
 }
 
