@@ -2305,7 +2305,7 @@ function AppInner() {
   if (!supabase) {
     return <div style={{minHeight:"100vh",background:"#0E0E1C",color:"#EF4444",display:"flex",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",fontFamily:"system-ui"}}>Supabase setup is missing. Set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_PUBLISHABLE_KEY in Vercel, then redeploy.</div>;
   }
-  if (!username || !progress) return <AuthScreen onAuthed={refreshSession} />;
+  if (!username || !progress) return <LoggedOutHome onAuthed={refreshSession} />;
   if (view === "stats") return <StatsScreen progress={progress} username={username} plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onLogout={handleLogout} />;
   if (view === "school") return <SchoolDashboard onBack={()=>setView("home")} />;
   if (view === "join") return <JoinSchool onBack={()=>{ setView("home"); schoolApi({ action: "me" }).then(r => setSchoolMember(r.member || null)).catch(() => {}); }} />;
@@ -2678,10 +2678,386 @@ function LegalPage({ kind }) {
   );
 }
 
+// ─── PUBLIC WEBSITE (SEO pages, visible without login) ───────────────────────
+const SITE_URL = "https://mathmind-olevel.vercel.app";
+
+function useSEO({ title, description, path, jsonLd }) {
+  useEffect(() => {
+    document.title = title;
+    const setMeta = (attr, key, value) => {
+      let el = document.head.querySelector(`meta[${attr}="${key}"]`);
+      if (!el) { el = document.createElement("meta"); el.setAttribute(attr, key); document.head.appendChild(el); }
+      el.setAttribute("content", value);
+    };
+    const url = SITE_URL + path;
+    setMeta("name", "description", description);
+    setMeta("property", "og:title", title);
+    setMeta("property", "og:description", description);
+    setMeta("property", "og:url", url);
+    setMeta("name", "twitter:title", title);
+    setMeta("name", "twitter:description", description);
+    let link = document.head.querySelector('link[rel="canonical"]');
+    if (!link) { link = document.createElement("link"); link.setAttribute("rel", "canonical"); document.head.appendChild(link); }
+    link.setAttribute("href", url);
+    let script = document.getElementById("page-jsonld");
+    if (script) script.remove();
+    if (jsonLd) {
+      script = document.createElement("script");
+      script.type = "application/ld+json";
+      script.id = "page-jsonld";
+      script.text = JSON.stringify(jsonLd);
+      document.head.appendChild(script);
+    }
+  }, [title, description, path, jsonLd]);
+}
+
+const PUB = {
+  page: { minHeight: "100vh", background: "#0E0E1C", color: "#E8E8F5", fontFamily: "system-ui,-apple-system,sans-serif", lineHeight: 1.6 },
+  wrap: { maxWidth: 920, margin: "0 auto", padding: "0 18px" },
+  h1: { fontSize: "clamp(28px,5vw,42px)", lineHeight: 1.15, margin: "28px 0 12px", fontWeight: 900 },
+  h2: { fontSize: 24, margin: "36px 0 10px", fontWeight: 800 },
+  h3: { fontSize: 17, margin: "0 0 6px", fontWeight: 800 },
+  p: { color: "#C0C0DC", fontSize: 16, margin: "0 0 12px" },
+  card: { background: "#1C1C2E", border: "1px solid #2E2E45", borderRadius: 16, padding: "16px 18px" },
+  grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))", gap: 14 },
+  btn: (bg) => ({ display: "inline-block", background: bg || "#3B82F6", color: "#fff", border: "none", borderRadius: 12, padding: "13px 22px", fontWeight: 800, fontSize: 16, textDecoration: "none", cursor: "pointer" }),
+  link: { color: "#60A5FA", textDecoration: "none" }
+};
+
+const NAV_LINKS = [
+  ["/cambridge-o-level-mathematics", "O Level Maths"],
+  ["/how-it-works", "How it works"],
+  ["/for-schools", "For schools"],
+  ["/faq", "FAQ"]
+];
+
+function PublicLayout({ children }) {
+  return (
+    <div style={PUB.page}>
+      <header style={{ borderBottom: "1px solid #2E2E45" }}>
+        <div style={{ ...PUB.wrap, display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, padding: "14px 18px" }}>
+          <a href="/" style={{ color: "#E8E8F5", textDecoration: "none", fontWeight: 900, fontSize: 20 }}>🧠 {SITE_NAME}</a>
+          <nav style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "center", fontSize: 14 }}>
+            {NAV_LINKS.map(([href, label]) => <a key={href} href={href} style={{ color: "#A0A0C0", textDecoration: "none" }}>{label}</a>)}
+            <a href="/?start=1" style={{ ...PUB.btn(), padding: "8px 16px", fontSize: 14 }}>Start free</a>
+          </nav>
+        </div>
+      </header>
+      <main style={PUB.wrap}>{children}</main>
+      <footer style={{ borderTop: "1px solid #2E2E45", marginTop: 48 }}>
+        <div style={{ ...PUB.wrap, padding: "22px 18px", fontSize: 13, color: "#8888AA", display: "flex", gap: 16, flexWrap: "wrap" }}>
+          <a href="/about" style={PUB.link}>About</a>
+          <a href="/contact" style={PUB.link}>Contact</a>
+          <a href="/faq" style={PUB.link}>FAQ</a>
+          <a href="/privacy" style={PUB.link}>Privacy</a>
+          <a href="/terms" style={PUB.link}>Terms</a>
+          <span>© {new Date().getFullYear()} {SITE_NAME}. Not affiliated with or endorsed by Cambridge University Press &amp; Assessment.</span>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function Section({ title, children }) {
+  return (<section><h2 style={PUB.h2}>{title}</h2>{children}</section>);
+}
+
+function HomeLanding({ onStart }) {
+  useSEO({
+    title: "Math Mind | Step-by-Step O Level Maths Practice with Hints and an AI Teacher",
+    description: "Practise Cambridge O Level style maths one step at a time. Get instant feedback on every step, hints, AI quizzes and an AI teacher. Free to start; school plans available.",
+    path: "/",
+    jsonLd: {
+      "@context": "https://schema.org", "@type": "WebApplication", name: SITE_NAME, url: SITE_URL + "/",
+      applicationCategory: "EducationalApplication", operatingSystem: "Any",
+      description: "Step-by-step maths practice with instant feedback, hints, AI quizzes and an AI teacher.",
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }
+    }
+  });
+  const steps = [
+    ["1. Pick a chapter", "Choose from four books, from Foundation to Advanced, with 44 chapters in total."],
+    ["2. Solve one step at a time", "Each question is broken into steps. You enter your working, not just a final answer."],
+    ["3. Get feedback straight away", "See immediately if a step is right. Use a hint when you are stuck."]
+  ];
+  const features = [
+    ["Instant step feedback", "Find out exactly which step went wrong instead of waiting for a marked paper."],
+    ["Hints when you need them", "Every student gets 3 free hints a day. Extra hints cost XP."],
+    ["AI quizzes", "Generate a quiz on a chapter to test yourself (Pro and Plus)."],
+    ["AI teacher", "Ask an AI teacher to explain a method or a mistake (Plus)."],
+    ["XP, levels and progress", "Earn XP for correct work and track what you have solved."],
+    ["Dashboards for schools", "Principals, campus heads and teachers can follow student progress."]
+  ];
+  return (
+    <PublicLayout>
+      <h1 style={PUB.h1}>Practise O Level maths one step at a time</h1>
+      <p style={{ ...PUB.p, fontSize: 18, maxWidth: 680 }}>
+        {SITE_NAME} breaks every question into steps and checks each one as you go, so you learn where you are losing marks. Free to start. No card needed.
+      </p>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", margin: "18px 0 6px" }}>
+        {onStart
+          ? <button onClick={onStart} style={PUB.btn()}>Start free</button>
+          : <a href="/?start=1" style={PUB.btn()}>Start free</a>}
+        <a href="/for-schools" style={{ ...PUB.btn("#1C1C2E"), border: "1px solid #3B82F6" }}>For schools</a>
+      </div>
+
+      <Section title="How it works">
+        <div style={PUB.grid}>{steps.map(([h, t]) => (<div key={h} style={PUB.card}><h3 style={PUB.h3}>{h}</h3><p style={{ ...PUB.p, margin: 0 }}>{t}</p></div>))}</div>
+        <p style={{ ...PUB.p, marginTop: 12 }}><a href="/how-it-works" style={PUB.link}>See the full walkthrough →</a></p>
+      </Section>
+
+      <Section title="What you get">
+        <div style={PUB.grid}>{features.map(([h, t]) => (<div key={h} style={PUB.card}><h3 style={PUB.h3}>{h}</h3><p style={{ ...PUB.p, margin: 0, fontSize: 14 }}>{t}</p></div>))}</div>
+      </Section>
+
+      <Section title="What you can practise">
+        <p style={PUB.p}>Four books cover number, algebra, geometry, trigonometry, statistics and probability, from the basics to exam revision.</p>
+        <p style={PUB.p}><a href="/cambridge-o-level-mathematics" style={PUB.link}>Browse all chapters →</a></p>
+      </Section>
+
+      <Section title="Plans for students">
+        <div style={PUB.grid}>
+          {PLANS.filter(p => !p.soon).map(p => (
+            <div key={p.id} style={{ ...PUB.card, borderColor: p.color }}>
+              <h3 style={{ ...PUB.h3, color: p.color }}>{p.name}</h3>
+              <div style={{ fontSize: 28, fontWeight: 900 }}>{p.price}{p.id !== "free" && <span style={{ fontSize: 13, color: "#8888AA" }}> / month</span>}</div>
+              <ul style={{ paddingLeft: 18, margin: "8px 0 0", color: "#C0C0DC", fontSize: 14 }}>{p.features.map(f => <li key={f}>{f}</li>)}</ul>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Using Math Mind in a school?">
+        <p style={PUB.p}>Schools get a principal dashboard, campus and teacher accounts, and student progress reports, with monthly plans from {SCHOOL_PLANS[0].price}.</p>
+        <p style={PUB.p}><a href="/for-schools" style={PUB.link}>See school plans →</a></p>
+      </Section>
+    </PublicLayout>
+  );
+}
+
+function HubPage() {
+  useSEO({
+    title: "Cambridge O Level Maths Practice by Chapter | Math Mind",
+    description: "Practise O Level style maths chapter by chapter, from Primes, HCF and LCM to Vectors and revision. Step-by-step questions with instant feedback.",
+    path: "/cambridge-o-level-mathematics"
+  });
+  const books = Object.values(BOOKS);
+  return (
+    <PublicLayout>
+      <h1 style={PUB.h1}>Cambridge O Level maths practice, chapter by chapter</h1>
+      <p style={{ ...PUB.p, fontSize: 18 }}>
+        Math Mind organises practice into four books with {books.reduce((n, b) => n + b.chapters.length, 0)} chapters. Pick a chapter, solve each question step by step and see straight away whether your working is right.
+      </p>
+      <p style={PUB.p}>
+        The official syllabus is published by Cambridge: <a style={PUB.link} href="https://www.cambridgeinternational.org/Images/662480-2025-2027-syllabus.pdf" rel="noopener noreferrer">O Level Mathematics (Syllabus D) 4024 for 2025 to 2027</a> and <a style={PUB.link} href="https://www.cambridgeinternational.org/Images/744869-2028-2030-syllabus.pdf" rel="noopener noreferrer">for 2028 to 2030</a>.
+        Always check the syllabus for your exam year to see exactly which topics are examined.
+      </p>
+      <a href="/?start=1" style={PUB.btn()}>Start practising free</a>
+
+      {books.map(b => (
+        <Section key={b.label} title={`${b.label}: ${b.subtitle}`}>
+          <div style={PUB.grid}>
+            {b.chapters.map(c => (
+              <div key={c.id} style={PUB.card}>
+                <h3 style={PUB.h3}>{c.title}</h3>
+                <p style={{ ...PUB.p, margin: 0, fontSize: 13, color: "#8888AA" }}>{c.sections.map(s => s.title).join(" · ")}</p>
+              </div>
+            ))}
+          </div>
+        </Section>
+      ))}
+
+      <Section title="How to get the most from step-by-step practice">
+        <ul style={{ ...PUB.p, paddingLeft: 20 }}>
+          <li>Write each step before you check it. Guessing the answer teaches you much less.</li>
+          <li>When a step is marked wrong, find the exact line where your working changed from the correct method.</li>
+          <li>Use hints sparingly. Try the step again first, then ask for help.</li>
+          <li>Repeat a chapter a few days later. Short, regular practice beats one long session.</li>
+          <li>Finish with the revision chapters in Book 4 to mix topics together.</li>
+        </ul>
+      </Section>
+      <p style={{ ...PUB.p, fontSize: 13, color: "#8888AA" }}>
+        Questions on Math Mind are created for practice and are not copied from Cambridge past papers. AI-generated content can contain mistakes, so check anything important with your teacher or textbook.
+      </p>
+    </PublicLayout>
+  );
+}
+
+function HowItWorksPage() {
+  useSEO({
+    title: "How Math Mind Works | Step-by-Step Maths Practice with Hints and AI",
+    description: "See how Math Mind checks your working step by step, how hints, AI quizzes and the AI teacher work, and what each plan includes.",
+    path: "/how-it-works"
+  });
+  const blocks = [
+    ["Step-by-step questions", "Each question is split into steps. You type your working for one step at a time, and Math Mind tells you straight away if it is correct."],
+    ["Hints", `Every student gets ${HINT_FREE} free hints per day. After that, a hint costs ${HINT_COST} XP. Pro includes 20 one-time bonus hints.`],
+    ["See the right step", "On the Plus plan you can reveal the correct step when you are stuck, then continue from there."],
+    ["AI quiz", "Pro and Plus students can generate a quiz on a chapter (Pro: 15 quizzes per month)."],
+    ["AI teacher", "Plus students can chat with an AI teacher (5 chats per day) to understand a method or a mistake."],
+    ["XP, levels and progress", "Correct work earns XP. Your level and the number of questions you have solved are shown on your stats page."]
+  ];
+  return (
+    <PublicLayout>
+      <h1 style={PUB.h1}>How Math Mind works</h1>
+      <p style={{ ...PUB.p, fontSize: 18 }}>Math Mind is built for practice, not just answers. Here is what happens when you study.</p>
+      {blocks.map(([h, t]) => (<div key={h} style={{ ...PUB.card, marginBottom: 12 }}><h2 style={{ ...PUB.h3, fontSize: 19 }}>{h}</h2><p style={{ ...PUB.p, margin: 0 }}>{t}</p></div>))}
+      <Section title="Plans">
+        <div style={PUB.grid}>
+          {PLANS.filter(p => !p.soon).map(p => (
+            <div key={p.id} style={{ ...PUB.card, borderColor: p.color }}>
+              <h3 style={{ ...PUB.h3, color: p.color }}>{p.name} · {p.price}{p.id !== "free" ? " / month" : ""}</h3>
+              <ul style={{ paddingLeft: 18, margin: "6px 0 0", color: "#C0C0DC", fontSize: 14 }}>{p.features.map(f => <li key={f}>{f}</li>)}</ul>
+            </div>
+          ))}
+        </div>
+      </Section>
+      <p style={{ marginTop: 20 }}><a href="/?start=1" style={PUB.btn()}>Start free</a></p>
+    </PublicLayout>
+  );
+}
+
+function ForSchoolsPage() {
+  useSEO({
+    title: "Math Mind for Schools | Maths Practice and Progress Dashboards",
+    description: "Give every student step-by-step maths practice and give principals, campus heads and teachers clear progress dashboards. Monthly school plans from $100.",
+    path: "/for-schools"
+  });
+  const demo = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("Math Mind school demo")}&body=${encodeURIComponent("School name:\nCity / country:\nNumber of students:\nYour role:\nPreferred plan:\n")}`;
+  const roles = [
+    ["Principal / school owner", "Create the school, add campuses and staff, approve students and see activity across every campus."],
+    ["Campus head", "See the students and teachers of your campus and approve join requests."],
+    ["Teacher", "See the progress of the students in your class, including solved questions, XP and quiz results."],
+    ["Student", "Joins with a school code or link, practises step by step and gets the features of the school plan."]
+  ];
+  const onboarding = [
+    "Create a school account and add your campuses.",
+    "Share the join code or link with students. Students request to join and you approve them.",
+    "Assign each student to a class so teachers see the right progress.",
+    "Subscribe to a monthly plan when you are ready. You can start with a free trial of up to 30 students."
+  ];
+  return (
+    <PublicLayout>
+      <h1 style={PUB.h1}>Maths practice and progress dashboards for schools</h1>
+      <p style={{ ...PUB.p, fontSize: 18 }}>
+        Students practise step by step with instant feedback. Staff see who is practising, what they have solved and where they struggle.
+      </p>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+        <a href={demo} style={PUB.btn("#22C55E")}>Book a demo</a>
+        <a href="/?start=1" style={{ ...PUB.btn("#1C1C2E"), border: "1px solid #3B82F6" }}>Create a school account</a>
+      </div>
+
+      <Section title="Who sees what">
+        <div style={PUB.grid}>{roles.map(([h, t]) => (<div key={h} style={PUB.card}><h3 style={PUB.h3}>{h}</h3><p style={{ ...PUB.p, margin: 0, fontSize: 14 }}>{t}</p></div>))}</div>
+      </Section>
+
+      <Section title="School plans (monthly)">
+        <div style={PUB.grid}>
+          {SCHOOL_PLANS.map(p => (
+            <div key={p.id} style={{ ...PUB.card, borderColor: p.color }}>
+              <h3 style={{ ...PUB.h3, color: p.color }}>School {p.name}</h3>
+              <div style={{ fontSize: 30, fontWeight: 900 }}>{p.price}<span style={{ fontSize: 13, color: "#8888AA" }}> / month</span></div>
+              <div style={{ fontWeight: 700, fontSize: 14, margin: "4px 0" }}>Up to {p.students} students</div>
+              <ul style={{ paddingLeft: 18, margin: "6px 0", color: "#C0C0DC", fontSize: 13 }}>{SCHOOL_PLAN_FEATURES.map(f => <li key={f}>{f}</li>)}</ul>
+              <div style={{ fontSize: 12, color: "#8888AA" }}>Monthly school pool: {p.pool}</div>
+            </div>
+          ))}
+        </div>
+        <p style={{ ...PUB.p, fontSize: 13, color: "#8888AA", marginTop: 10 }}>Prices are in US dollars. The monthly pool is shared by the whole school as a fair-use limit.</p>
+      </Section>
+
+      <Section title="Getting started">
+        <ol style={{ ...PUB.p, paddingLeft: 22 }}>{onboarding.map(t => <li key={t}>{t}</li>)}</ol>
+      </Section>
+
+      <Section title="Student privacy">
+        <p style={PUB.p}>
+          When a student joins a school, they are told that the principal, campus head and class teacher can see their progress, XP and quiz results. Read our <a href="/privacy" style={PUB.link}>Privacy Policy</a> for details.
+        </p>
+      </Section>
+      <p><a href={demo} style={PUB.btn("#22C55E")}>Book a demo</a></p>
+    </PublicLayout>
+  );
+}
+
+function AboutPage() {
+  useSEO({
+    title: "About Math Mind",
+    description: "Math Mind is an independent online maths practice platform for O Level students, teachers and schools.",
+    path: "/about"
+  });
+  return (
+    <PublicLayout>
+      <h1 style={PUB.h1}>About {SITE_NAME}</h1>
+      <p style={PUB.p}>{SITE_NAME} is an independent online platform that helps students practise maths one step at a time. The idea is simple: a final answer tells you little, but a checked step tells you exactly where to improve.</p>
+      <p style={PUB.p}>Students can start free. Schools can use the same practice with dashboards for principals, campus heads and teachers.</p>
+      <p style={PUB.p}>Questions and feedback are partly generated with AI, so we ask students to check important work with a teacher or textbook. We are not affiliated with or endorsed by Cambridge University Press &amp; Assessment.</p>
+      <p style={PUB.p}>Questions or ideas? <a href="/contact" style={PUB.link}>Contact us</a>.</p>
+    </PublicLayout>
+  );
+}
+
+function ContactPage() {
+  useSEO({ title: "Contact Math Mind", description: "Contact Math Mind for support, school demos and partnership questions.", path: "/contact" });
+  const mail = (s) => `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(s)}`;
+  return (
+    <PublicLayout>
+      <h1 style={PUB.h1}>Contact us</h1>
+      <p style={PUB.p}>Email us at <a href={"mailto:" + SUPPORT_EMAIL} style={PUB.link}>{SUPPORT_EMAIL}</a>.</p>
+      <div style={PUB.grid}>
+        <div style={PUB.card}><h3 style={PUB.h3}>Student support</h3><p style={PUB.p}>Problems with your account, plan or questions.</p><a href={mail("Math Mind support")} style={PUB.link}>Email support →</a></div>
+        <div style={PUB.card}><h3 style={PUB.h3}>School demo</h3><p style={PUB.p}>See the principal and teacher dashboards.</p><a href={mail("Math Mind school demo")} style={PUB.link}>Book a demo →</a></div>
+        <div style={PUB.card}><h3 style={PUB.h3}>Teachers</h3><p style={PUB.p}>Want to use Math Mind with your class?</p><a href={mail("Math Mind for my class")} style={PUB.link}>Write to us →</a></div>
+      </div>
+    </PublicLayout>
+  );
+}
+
+const FAQ_ITEMS = [
+  ["Is Math Mind free?", "Yes, you can start for free with daily questions and 3 free hints a day. Paid plans add more questions, AI quizzes, an AI teacher and fewer ads."],
+  ["Which level is Math Mind for?", "It is made for O Level style maths practice, from foundation topics to advanced chapters and revision."],
+  ["Does Math Mind use Cambridge past papers?", "No. Questions are created for practice and are not copied from Cambridge past papers."],
+  ["Can the AI make mistakes?", "Yes. AI-generated questions and explanations can contain errors. Check important work with your teacher or textbook."],
+  ["How do schools join?", "A school owner creates a school account, adds campuses and shares a join code. Students request to join and the school approves them."],
+  ["Who can see a student's progress in a school?", "The principal, campus head and the student's class teacher can see progress, XP and quiz results. Students are told this before they join."],
+  ["How do I contact you?", `Email ${SUPPORT_EMAIL}.`]
+];
+
+function FaqPage() {
+  useSEO({
+    title: "Math Mind FAQ | Plans, AI, Schools and Privacy",
+    description: "Answers about Math Mind: free plan, AI accuracy, Cambridge past papers, school accounts and student privacy.",
+    path: "/faq",
+    jsonLd: { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ_ITEMS.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) }
+  });
+  return (
+    <PublicLayout>
+      <h1 style={PUB.h1}>Frequently asked questions</h1>
+      {FAQ_ITEMS.map(([q, a]) => (<div key={q} style={{ ...PUB.card, marginBottom: 12 }}><h2 style={{ ...PUB.h3, fontSize: 18 }}>{q}</h2><p style={{ ...PUB.p, margin: 0 }}>{a}</p></div>))}
+    </PublicLayout>
+  );
+}
+
+function LoggedOutHome({ onAuthed }) {
+  const [showAuth, setShowAuth] = useState(() => /[?&]start=1/.test(window.location.search) || !!localStorage.getItem("nsm_join_code"));
+  if (showAuth) return <AuthScreen onAuthed={onAuthed} />;
+  return <HomeLanding onStart={() => setShowAuth(true)} />;
+}
+
+const PUBLIC_ROUTES = {
+  "/cambridge-o-level-mathematics": HubPage,
+  "/how-it-works": HowItWorksPage,
+  "/for-schools": ForSchoolsPage,
+  "/about": AboutPage,
+  "/contact": ContactPage,
+  "/faq": FaqPage
+};
+
 export default function App() {
   const legalPath = window.location.pathname.replace(/\/+$/, "");
   if (legalPath === "/privacy") return <LegalPage kind="privacy" />;
   if (legalPath === "/terms") return <LegalPage kind="terms" />;
+  const PublicPage = PUBLIC_ROUTES[legalPath];
+  if (PublicPage) return <PublicPage />;
   return (
     <ErrorBoundary>
       <AppInner />
