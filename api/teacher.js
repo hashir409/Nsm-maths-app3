@@ -1,7 +1,7 @@
 export const config = { maxDuration: 60 };
 
 const ALLOWED = ["plus", "live"];
-const DAILY_CHATS = 10;
+const DAILY_CHATS = 5;
 
 function clip(s, n) { return String(s == null ? "" : s).slice(0, n); }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -57,6 +57,15 @@ async function rpc(name, args) {
   return r.json();
 }
 
+async function schoolMemberOf(uid) {
+  try {
+    const r = await rpc("school_member_of", { p_user: uid });
+    return typeof r === "string" ? r : null;
+  } catch {
+    return null;
+  }
+}
+
 async function gemini(prompt) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Server configuration is missing (AI key).");
@@ -105,7 +114,8 @@ export default async function handler(req, res) {
 
   try {
     const plan = await getPlan(auth.user.id);
-    if (!ALLOWED.includes(plan)) {
+    const schoolId = await schoolMemberOf(auth.user.id);
+    if (!ALLOWED.includes(plan) && !schoolId) {
       return res.status(403).json({ error: "The AI Teacher is available on the Plus plan." });
     }
 
@@ -153,8 +163,21 @@ Student's new question: ${message}
 Answer as the teacher. Stay on this maths question or the maths idea behind it. If the student asks about something unrelated to maths, politely bring them back. Be clear and brief.`;
     }
 
+    let pooled = false;
+    if (schoolId) {
+      const pool = await rpc("school_pool_use", { p_user: auth.user.id, p_kind: "chats" });
+      if (pool === "ok") pooled = true;
+      else if (!ALLOWED.includes(plan)) {
+        return res.status(429).json({ error: "Your school's AI Teacher pool for this month is used up." });
+      }
+    }
+    const refundPool = async () => {
+      if (pooled) await rpc("school_pool_refund", { p_user: auth.user.id, p_kind: "chats" }).catch(() => {});
+    };
+
     const used = await rpc("consume_teacher_chat", { p_user: auth.user.id, p_limit: DAILY_CHATS });
     if (used === -1) {
+      await refundPool();
       return res.status(429).json({ error: `You have used all ${DAILY_CHATS} AI Teacher chats for today. The limit resets every day.`, used: DAILY_CHATS, limit: DAILY_CHATS });
     }
 
@@ -163,6 +186,7 @@ Answer as the teacher. Stay on this maths question or the maths idea behind it. 
       text = await gemini(prompt);
     } catch (e) {
       await rpc("refund_teacher_chat", { p_user: auth.user.id }).catch(() => {});
+      await refundPool();
       throw e;
     }
     return res.status(200).json({ text: text.replace(/\*\*/g, "").replace(/\$/g, ""), used, limit: DAILY_CHATS });
