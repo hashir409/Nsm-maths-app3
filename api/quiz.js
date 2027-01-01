@@ -1,6 +1,7 @@
 export const config = { maxDuration: 60 };
 
 const LIMITS = { pro: 15, plus: 15, live: 15 };
+const SCHOOL_QUIZ_LIMIT = 10;
 const XP = { Easy: 5, Medium: 10, Hard: 15 };
 const PER_LEVEL = 3;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,6 +43,23 @@ async function getPlan(uid) {
   if (!r.ok) throw new Error("Could not read your plan.");
   const rows = await r.json();
   return Array.isArray(rows) && rows[0] ? rows[0].plan : "free";
+}
+
+async function rpc(name, args) {
+  const r = await fetch(`${sbUrl()}/rest/v1/rpc/${name}`, {
+    method: "POST", headers: sbHeaders(), body: JSON.stringify(args), signal: AbortSignal.timeout(8000)
+  });
+  if (!r.ok) throw new Error("rpc " + name + " failed");
+  return r.json();
+}
+
+async function schoolMemberOf(uid) {
+  try {
+    const r = await rpc("school_member_of", { p_user: uid });
+    return typeof r === "string" ? r : null;
+  } catch {
+    return null;
+  }
 }
 
 function monthStart() {
@@ -150,7 +168,9 @@ export default async function handler(req, res) {
   try {
     const uid = auth.user.id;
     const plan = await getPlan(uid);
-    const limit = LIMITS[plan];
+    const schoolId = await schoolMemberOf(uid);
+    const personalLimit = LIMITS[plan] || 0;
+    const limit = Math.max(personalLimit, schoolId ? SCHOOL_QUIZ_LIMIT : 0);
     if (!limit) return res.status(403).json({ error: "The AI Quiz Generator is available on the Pro and Plus plans." });
 
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : (req.body || {});
@@ -171,8 +191,22 @@ export default async function handler(req, res) {
         return res.status(429).json({ error: `You have used all ${limit} quizzes for this month. The limit resets on the 1st.` });
       }
 
-      const questions = await makeQuestions(book, chapter, topic);
-      if (questions.length < 6) return res.status(502).json({ error: "Could not build the quiz. Please try again." });
+      let pooled = false;
+      if (schoolId) {
+        const pool = await rpc("school_pool_use", { p_user: uid, p_kind: "quizzes" });
+        if (pool === "ok") pooled = true;
+        else if (used >= personalLimit) return res.status(429).json({ error: "Your school's AI quiz pool for this month is used up." });
+      }
+      const refund = async () => {
+        if (pooled) await rpc("school_pool_refund", { p_user: uid, p_kind: "quizzes" }).catch(() => {});
+      };
+
+      let questions;
+      try { questions = await makeQuestions(book, chapter, topic); } catch (e) { await refund(); throw e; }
+      if (questions.length < 6) {
+        await refund();
+        return res.status(502).json({ error: "Could not build the quiz. Please try again." });
+      }
 
       const ins = await fetch(`${sbUrl()}/rest/v1/quiz_attempts`, {
         method: "POST",
@@ -180,6 +214,7 @@ export default async function handler(req, res) {
         body: JSON.stringify({ user_id: uid, book, chapter, topic: topic || null, questions })
       });
       if (!ins.ok) {
+        await refund();
         console.error("Quiz insert failed:", ins.status, (await ins.text()).slice(0, 200));
         return res.status(500).json({ error: "Could not save the quiz. Please try again." });
       }
