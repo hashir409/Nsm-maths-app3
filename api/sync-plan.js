@@ -88,7 +88,8 @@ export default async function handler(req, res) {
     const rank = { pro: 1, plus: 2 };
     let best = null;
     for (const s of subs) {
-      const p = map[s.product_id || (s.product && s.product.id)];
+      const p0 = map[s.product_id || (s.product && s.product.id)] || (s.metadata && s.metadata.plan);
+      const p = rank[p0] ? p0 : null;
       if (p && (!best || rank[p] > rank[best])) best = p;
     }
 
