@@ -56,6 +56,43 @@ async function patchProfile(url, key, uid, patch) {
   if (!r.ok) throw new Error(`Supabase update failed (${r.status})`);
 }
 
+const SCHOOL_PLANS = {
+  small:  { student_limit: 150, q_limit: 7100,  quiz_limit: 280,  chat_limit: 6100 },
+  medium: { student_limit: 300, q_limit: 13400, quiz_limit: 600,  chat_limit: 13400 },
+  large:  { student_limit: 500, q_limit: 26900, quiz_limit: 1200, chat_limit: 26900 }
+};
+
+async function handleSchool(type, sub, res) {
+  const url = process.env.REACT_APP_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) return res.status(500).json({ error: "Server configuration is missing" });
+  const schoolId = sub.metadata.school_id;
+  const plan = sub.metadata.plan;
+  if (!/^[0-9a-f-]{36}$/i.test(String(schoolId || "")) || !SCHOOL_PLANS[plan]) return res.status(202).end();
+
+  let patch;
+  let filter = `schools?id=eq.${schoolId}`;
+  if (type === "subscription.revoked") {
+    patch = { plan: "expired" };
+    filter += `&plan=eq.${plan}`;
+  } else if (type === "subscription.active" || (type === "subscription.updated" && sub.status === "active")) {
+    patch = { plan, ...SCHOOL_PLANS[plan], plan_until: new Date(Date.now() + 33 * 86400000).toISOString().slice(0, 10) };
+  } else {
+    return res.status(200).json({ ok: true });
+  }
+
+  const r = await fetch(`${url}/rest/v1/${filter}`, {
+    method: "PATCH",
+    headers: { ...sbHeaders(key), Prefer: "return=minimal" },
+    body: JSON.stringify(patch)
+  });
+  if (!r.ok) {
+    console.error("School plan update failed:", r.status);
+    return res.status(500).json({ error: "Update failed" });
+  }
+  return res.status(200).json({ ok: true });
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
 
@@ -70,6 +107,8 @@ export default async function handler(req, res) {
   const type = event && event.type;
   const sub = event && event.data;
   if (!sub || !String(type).startsWith("subscription.")) return res.status(202).end();
+
+  if (sub.metadata && sub.metadata.kind === "school") return handleSchool(type, sub, res);
 
   const url = process.env.REACT_APP_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
