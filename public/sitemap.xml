@@ -2,7 +2,29 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://mathmind-olevel.vercel.app/</loc>
-    <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/cambridge-o-level-mathematics</loc>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/how-it-works</loc>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/for-schools</loc>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/about</loc>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/contact</loc>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/faq</loc>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/privacy</loc>
+  </url>
+  <url>
+    <loc>https://mathmind-olevel.vercel.app/terms</loc>
   </url>
 </urlset>
