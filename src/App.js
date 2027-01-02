@@ -3052,7 +3052,6 @@ const PUBLIC_ROUTES = {
   "/faq": FaqPage
 };
 
-export default 
 function AdminPage() {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
@@ -3192,7 +3191,7 @@ function AdminPage() {
   );
 }
 
-function App() {
+export default function App() {
   const legalPath = window.location.pathname.replace(/\/+$/, "");
   if (legalPath === "/admin") return <AdminPage />;
   if (legalPath === "/privacy") return <LegalPage kind="privacy" />;
