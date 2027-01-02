@@ -493,10 +493,11 @@ function AuthScreen({ onAuthed }) {
     if (!em || !password) { setError("Please enter your email and password."); return; }
     if (password.length < 6) { setError("Password must be at least 6 characters."); return; }
     let meta = {};
+    let auto = em.split("@")[0].replace(/[^a-z0-9_]/g, "").slice(0, 14) || "user";
     if (mode === "signup") {
       let base = (un || em.split("@")[0] || "user").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 14);
       if (base.length < 3) base = "user" + base;
-      const auto = un ? base : base + Math.floor(100 + Math.random() * 900);
+      auto = un ? base : base + Math.floor(100 + Math.random() * 900);
       if (accountType === "school_owner") {
         const need = ["full_name", "school_name", "campus_name", "city", "area", "campus_students"];
         if (need.some(k => !f[k].trim())) { setError("Please fill in your name, school name, campus name, city, area and the number of students in this campus."); return; }
