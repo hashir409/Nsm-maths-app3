@@ -54,7 +54,8 @@ export default async function handler(req, res) {
     if (!email || !allow.includes(email)) return res.status(403).json({ error: "Owner access only." });
 
     const today = new Date();
-    const from = req.query.from || new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10);
+    const def = new Date(today.getTime() - 89 * 86400000).toISOString().slice(0, 10);
+    const from = req.query.from || def;
     const to = req.query.to || today.toISOString().slice(0, 10);
     const fromISO = new Date(from + "T00:00:00Z").toISOString();
     const toISO = new Date(new Date(to + "T00:00:00Z").getTime() + 86400000).toISOString();
@@ -92,15 +93,22 @@ export default async function handler(req, res) {
       if (rpc) report = rpc;
     } catch (e) { polarError = polarError || ("AI report: " + e.message); }
 
-    const schools = await sb("/rest/v1/schools?select=id,name,plan,students_limit,status").catch(() => []);
-    const members = await sb("/rest/v1/school_members?select=school_id,role,status").catch(() => []);
+    let schools = [], dbError = "";
+    try { schools = await sb("/rest/v1/schools?select=*"); }
+    catch (e) {
+      dbError = "Schools: " + e.message;
+      try { schools = await sb("/rest/v1/schools?select=id,name,plan"); } catch (e2) { schools = []; }
+    }
+    const members = await sb("/rest/v1/school_members?select=*").catch(() => []);
+    if (!dbError && (!schools || !schools.length)) dbError = "No rows visible in public.schools (RLS or empty table).";
     const usage = Array.isArray(report.by_school) ? report.by_school : [];
     const costBySchool = {};
     usage.forEach(u => { costBySchool[u.school_id] = num(u.cost, 0); });
 
     const schoolRows = (schools || []).map(s => {
       const students = (members || []).filter(m => m.school_id === s.id && m.role === "student" && m.status === "active").length;
-      const revenue = s.status === "active" ? num(PLAN_PRICE[s.plan], 0) : 0; // monthly plan price
+      const active = !s.status || s.status === "active";
+      const revenue = active ? num(s.price_usd, num(PLAN_PRICE[s.plan], 0)) : 0;
       const ai = costBySchool[s.id] || 0;
       return { id: s.id, name: s.name, plan: s.plan || "none", status: s.status || "unknown", students, revenue, ai_cost: ai, profit: revenue - ai };
     }).sort((a, b) => b.revenue - a.revenue);
@@ -146,7 +154,7 @@ export default async function handler(req, res) {
       },
       products: Object.values(byProduct).sort((a, b) => b.amount - a.amount),
       schools: schoolRows,
-      warning: polarError || undefined
+      warning: [polarError, dbError].filter(Boolean).join(" | ") || undefined
     });
   } catch (e) {
     return res.status(500).json({ error: e.message || "Admin dashboard failed." });
