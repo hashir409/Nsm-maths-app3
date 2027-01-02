@@ -1,7 +1,12 @@
+
 export const config = { maxDuration: 60 };
 
 const ALLOWED = ["plus", "live"];
 const DAILY_CHATS = 5;
+const PRICE = {
+  "gemini-2.5-flash": { in: 0.3, out: 2.5 },
+  "gemini-2.0-flash": { in: 0.1, out: 0.4 }
+};
 
 function clip(s, n) { return String(s == null ? "" : s).slice(0, n); }
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -66,6 +71,16 @@ async function schoolMemberOf(uid) {
   }
 }
 
+async function logAi(row) {
+  try {
+    await fetch(`${sbUrl()}/rest/v1/ai_usage`, {
+      method: "POST", headers: { ...sbHeaders(), Prefer: "return=minimal" }, body: JSON.stringify(row)
+    });
+  } catch (e) {
+    console.error("AI usage log failed:", e && e.message);
+  }
+}
+
 async function gemini(prompt) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Server configuration is missing (AI key).");
@@ -89,7 +104,15 @@ async function gemini(prompt) {
           const data = await r.json();
           const text = data && data.candidates && data.candidates[0] && data.candidates[0].content
             ? data.candidates[0].content.parts.map(p => p.text || "").join("") : "";
-          if (text.trim()) return text.trim();
+          if (text.trim()) {
+            const u = data.usageMetadata || {};
+            return {
+              text: text.trim(),
+              model,
+              inTok: Number(u.promptTokenCount || 0),
+              outTok: Number(u.candidatesTokenCount || 0)
+            };
+          }
           continue;
         }
         console.error("Gemini failed:", model, r.status, (await r.text()).slice(0, 200));
@@ -181,15 +204,29 @@ Answer as the teacher. Stay on this maths question or the maths idea behind it. 
       return res.status(429).json({ error: `You have used all ${DAILY_CHATS} AI Teacher chats for today. The limit resets every day.`, used: DAILY_CHATS, limit: DAILY_CHATS });
     }
 
-    let text;
+    let out;
     try {
-      text = await gemini(prompt);
+      out = await gemini(prompt);
     } catch (e) {
       await rpc("refund_teacher_chat", { p_user: auth.user.id }).catch(() => {});
       await refundPool();
       throw e;
     }
-    return res.status(200).json({ text: text.replace(/\*\*/g, "").replace(/\$/g, ""), used, limit: DAILY_CHATS });
+
+    const rate = PRICE[out.model] || PRICE["gemini-2.5-flash"];
+    const cost = (out.inTok / 1e6) * rate.in + (out.outTok / 1e6) * rate.out;
+    await logAi({
+      user_id: auth.user.id,
+      school_id: schoolId || null,
+      source: "teacher",
+      plan: plan,
+      model: out.model,
+      input_tokens: out.inTok,
+      output_tokens: out.outTok,
+      cost_usd: Number(cost.toFixed(6))
+    });
+
+    return res.status(200).json({ text: out.text.replace(/\*\*/g, "").replace(/\$/g, ""), used, limit: DAILY_CHATS });
   } catch (e) {
     console.error("Teacher error:", e && e.message);
     return res.status(500).json({ error: (e && e.message) || "Something went wrong. Please try again." });
