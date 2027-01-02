@@ -105,6 +105,37 @@ export default async function handler(req, res) {
     const costBySchool = {};
     usage.forEach(u => { costBySchool[u.school_id] = num(u.cost, 0); });
 
+    let users = [], usersError = "";
+    try {
+      const u = await sb("/auth/v1/admin/users?page=1&per_page=1000");
+      users = (u && u.users) || [];
+      if (u && u.total && u.total > users.length) {
+        for (let p = 2; p <= Math.ceil(u.total / 1000) && p <= 5; p++) {
+          const nx = await sb(`/auth/v1/admin/users?page=${p}&per_page=1000`);
+          users = users.concat((nx && nx.users) || []);
+        }
+      }
+    } catch (e) { usersError = "Users: " + e.message; }
+
+    const createdInRange = users.filter(u => {
+      const c = u.created_at || "";
+      return c >= fromISO && c < toISO;
+    }).length;
+
+    let profiles = [];
+    try { profiles = await sb("/rest/v1/profiles?select=plan"); } catch { profiles = []; }
+    const planCount = { free: 0, plus: 0, pro: 0, max: 0 };
+    (profiles || []).forEach(p => { const k = p.plan || "free"; planCount[k] = (planCount[k] || 0) + 1; });
+    const stats = {
+      total_users: users.length,
+      new_users: createdInRange,
+      verified_users: users.filter(u => u.email_confirmed_at || u.confirmed_at).length,
+      by_plan: Object.keys(planCount).map(k => ({ plan: k, label: PLAN_LABEL[k] || k, count: planCount[k] })),
+      total_schools: (schools || []).length,
+      active_schools: (schools || []).filter(s => !s.status || s.status === "active").length,
+      school_students: (members || []).filter(m => m.role === "student" && m.status === "active").length
+    };
+
     const schoolRows = (schools || []).map(s => {
       const students = (members || []).filter(m => m.school_id === s.id && m.role === "student" && m.status === "active").length;
       const active = !s.status || s.status === "active";
@@ -153,8 +184,10 @@ export default async function handler(req, res) {
         margin_pct: net > 0 ? ((net - aiCost) / net) * 100 : 0
       },
       products: Object.values(byProduct).sort((a, b) => b.amount - a.amount),
+      stats,
+      users: users.slice(0, 200).map(u => ({ email: u.email, created_at: u.created_at, last_sign_in: u.last_sign_in_at, confirmed: !!(u.email_confirmed_at || u.confirmed_at) })),
       schools: schoolRows,
-      warning: [polarError, dbError].filter(Boolean).join(" | ") || undefined
+      warning: [polarError, dbError, usersError].filter(Boolean).join(" | ") || undefined
     });
   } catch (e) {
     return res.status(500).json({ error: e.message || "Admin dashboard failed." });
