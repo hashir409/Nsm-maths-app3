@@ -2150,10 +2150,7 @@ function AppInner() {
     if (localStorage.getItem("nsm_join_code")) setView("join");
   }, [userId]);
 
-  const schoolBenefit = !!(schoolMember && schoolMember.status === "active" && schoolMember.role === "student" && ["trial", "small", "medium", "large"].includes(schoolMember.school_plan));
-  const realPlan = profile && profile.plan ? profile.plan : "free";
-  const uiPlan = schoolBenefit && (PLAN_ORDER[realPlan] || 0) < PLAN_ORDER.plus ? "plus" : realPlan;
-  CURRENT_PLAN = uiPlan;
+  CURRENT_PLAN = profile && profile.plan ? profile.plan : "free";
 
   const clearUser = useCallback(() => {
     setUserId(null); setUsername(null); setProfile(null); setProgress(null);
@@ -2316,7 +2313,7 @@ function AppInner() {
   if (view === "live") return <LiveDashboard username={username} onBack={()=>setView("home")} onOpen={(id, mode)=>{ setLiveClass({ id, mode }); setView("classroom"); }} />;
   if (view === "classroom" && liveClass) return <ClassroomScreen classId={liveClass.id} mode={liveClass.mode} onExit={()=>{ setLiveClass(null); setView("live"); }} />;
 
-  if (view === "quiz") return <QuizScreen plan={uiPlan} onBack={()=>setView("home")} onXp={(xp)=>updateProgress(p=>({...p, xp:p.xp+xp}))} />;
+  if (view === "quiz") return <QuizScreen plan={profile ? profile.plan : "free"} onBack={()=>setView("home")} onXp={(xp)=>updateProgress(p=>({...p, xp:p.xp+xp}))} />;
 
   if (view === "pricing") return <PricingScreen plan={profile ? profile.plan : "free"} bonusHints={profile ? profile.bonus_hints : 0} paid={paid} onSync={manualSync} onBack={()=>{setPaid(false);setView("home");}} />;
 
@@ -2558,7 +2555,7 @@ function AppInner() {
           style={{position:"fixed",left:16,bottom:16,zIndex:150,background:"#1C1C2E",border:"1.5px solid #3B82F6",borderRadius:12,padding:"10px 14px",color:"#93C5FD",fontWeight:700,fontSize:13,cursor:"pointer"}}>
           📋 Show right steps
         </button>
-        {showTeacher && <TeacherPanel question={question} plan={uiPlan} onClose={()=>setShowTeacher(false)} />}
+        {showTeacher && <TeacherPanel question={question} plan={profile ? profile.plan : "free"} onClose={()=>setShowTeacher(false)} />}
         {showReview && <ReviewPanel question={question} attempts={attempts} onClose={()=>setShowReview(false)} />}
         {loading && (
           <div style={{position:"fixed",inset:0,background:"#0E0E1Cee",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:16,zIndex:300}}>
@@ -2856,17 +2853,6 @@ function HubPage() {
       </p>
       <a href="/?start=1" style={PUB.btn()}>Start practising free</a>
 
-      <Section title="Topic guides">
-        <div style={PUB.grid}>
-          {TOPICS.map(t => (
-            <a key={t.slug} href={"/o-level-maths/" + t.slug} style={{ ...PUB.card, textDecoration: "none", color: "#E8E8F5" }}>
-              <h3 style={PUB.h3}>{t.name}</h3>
-              <p style={{ ...PUB.p, margin: 0, fontSize: 13 }}>Key ideas, a worked example and common mistakes.</p>
-            </a>
-          ))}
-        </div>
-      </Section>
-
       {books.map(b => (
         <Section key={b.label} title={`${b.label}: ${b.subtitle}`}>
           <div style={PUB.grid}>
@@ -2931,8 +2917,6 @@ function HowItWorksPage() {
 }
 
 function ForSchoolsPage() {
-  const sm = useMySchool();
-  const [payMsg, setPayMsg] = useState("");
   useSEO({
     title: "Math Mind for Schools | Maths Practice and Progress Dashboards",
     description: "Give every student step-by-step maths practice and give principals, campus heads and teachers clear progress dashboards. Monthly school plans from $100.",
@@ -2975,19 +2959,10 @@ function ForSchoolsPage() {
               <div style={{ fontWeight: 700, fontSize: 14, margin: "4px 0" }}>Up to {p.students} students</div>
               <ul style={{ paddingLeft: 18, margin: "6px 0", color: "#C0C0DC", fontSize: 13 }}>{SCHOOL_PLAN_FEATURES.map(f => <li key={f}>{f}</li>)}</ul>
               <div style={{ fontSize: 12, color: "#8888AA" }}>Monthly school pool: {p.pool}</div>
-              <button onClick={async () => {
-                  if (sm && sm.role === "owner" && sm.status === "active") {
-                    try { const r = await schoolApi({ action: "checkout", plan: p.id }); window.location.href = r.url; } catch (e) { setPayMsg(e.message); }
-                  } else {
-                    window.location.href = "/?start=1";
-                  }
-                }}
-                style={{ ...PUB.btn(p.color), width: "100%", marginTop: 12 }}>Subscribe</button>
             </div>
           ))}
         </div>
         <p style={{ ...PUB.p, fontSize: 13, color: "#8888AA", marginTop: 10 }}>Prices are in US dollars. The monthly pool is shared by the whole school as a fair-use limit.</p>
-        {payMsg && <p style={{ ...PUB.p, color: "#F87171" }}>{payMsg}</p>}
       </Section>
 
       <Section title="Getting started">
@@ -3068,57 +3043,6 @@ function LoggedOutHome({ onAuthed }) {
   return <HomeLanding onStart={() => setShowAuth(true)} />;
 }
 
-const TOPICS = [{"slug": "number", "name": "Number", "desc": "O Level maths Number guide: HCF and LCM, fractions, percentages, ratio, standard form and estimation, with a worked example and common mistakes.", "intro": "Number is the base of every other topic. Fast, accurate arithmetic saves marks in algebra, geometry and statistics too.", "ideas": ["Write numbers as products of prime factors. For HCF take the lowest power of each common prime. For LCM take the highest power of every prime.", "Percentage change = change ÷ original × 100. The original value is always the base.", "To share a total in a ratio, add the parts, divide the total by that sum, then multiply by each part.", "Standard form is a × 10ⁿ with 1 ≤ a < 10.", "Estimate by rounding each number to 1 significant figure before you calculate."], "ex": {"q": "Find the HCF and LCM of 84 and 90.", "steps": ["84 = 2² × 3 × 7 and 90 = 2 × 3² × 5.", "HCF uses the lowest powers of the common primes: 2 × 3 = 6.", "LCM uses the highest power of every prime: 2² × 3² × 5 × 7 = 1260.", "Check: HCF × LCM = 6 × 1260 = 7560 and 84 × 90 = 7560."], "a": "HCF = 6 and LCM = 1260."}, "mistakes": ["Rounding in the middle of a calculation. Round only the final answer.", "Using the new value instead of the original as the base of a percentage change.", "Mixing units in a ratio, such as metres and centimetres."], "chapters": ["Primes, HCF and LCM", "Fractions", "Decimals", "Integers, Rational and Real Numbers", "Approximation and Estimation", "Percentage", "Ratio and Rate", "Direct and Inverse Proportion", "Indices, Surds and Standard Form", "Financial Transactions"]}, {"slug": "algebra-and-graphs", "name": "Algebra and graphs", "desc": "O Level maths Algebra and graphs guide: equations, factorising, quadratics, inequalities and graphs, with a worked example and common mistakes.", "intro": "Algebra is where most marks are won or lost. The key is to keep every step tidy so that sign errors do not hide.", "ideas": ["Do the same thing to both sides of an equation.", "Factorise a quadratic when you can. Otherwise use x = (−b ± √(b² − 4ac)) ÷ 2a.", "For simultaneous equations use elimination or substitution, then check in the other equation.", "When you multiply or divide an inequality by a negative number, reverse the sign.", "A straight line is y = mx + c, where m is the gradient and c is where it crosses the y-axis."], "ex": {"q": "Solve 3x² − 5x − 2 = 0.", "steps": ["Find two numbers that multiply to 3 × (−2) = −6 and add to −5. They are −6 and +1.", "Split the middle term: 3x² − 6x + x − 2 = 0.", "Factorise in pairs: 3x(x − 2) + 1(x − 2) = 0, so (3x + 1)(x − 2) = 0.", "Either 3x + 1 = 0 or x − 2 = 0.", "Check x = 2: 3(4) − 10 − 2 = 0. Check x = −1/3: 3(1/9) + 5/3 − 2 = 0."], "a": "x = 2 or x = −1/3."}, "mistakes": ["Sign errors when expanding brackets, especially with a minus in front.", "Forgetting the second solution of a quadratic.", "Dividing both sides by x, which can lose a solution.", "Forgetting to reverse an inequality sign after multiplying by a negative."], "chapters": ["Basic Algebra", "Linear Equations", "Linear Functions and Graphs", "Linear Graphs and Simultaneous Equations", "Linear Inequalities", "Expansion and Factorisation", "Number Patterns", "Algebraic Fractions and Formulae", "Quadratic Equations and Graphs", "Quadratic and Fractional Equations", "Graphs of Functions", "Linear Inequalities in Two Variables"]}, {"slug": "coordinate-geometry", "name": "Coordinate geometry", "desc": "O Level maths Coordinate geometry guide: gradient, midpoint, distance and equation of a line, with a worked example and common mistakes.", "intro": "Coordinate geometry joins algebra and geometry. Most questions use just four ideas: gradient, midpoint, distance and the equation of a line.", "ideas": ["Gradient = (y₂ − y₁) ÷ (x₂ − x₁). Use the same order on top and bottom.", "Midpoint = the average of the x-values and the average of the y-values.", "Distance between two points comes from Pythagoras' theorem.", "Parallel lines have equal gradients. Perpendicular gradients multiply to −1.", "To find a line's equation, use y − y₁ = m(x − x₁)."], "ex": {"q": "A is (1, 2) and B is (5, 10). Find the gradient, the equation of line AB, the midpoint and the length AB.", "steps": ["Gradient = (10 − 2) ÷ (5 − 1) = 8 ÷ 4 = 2.", "Equation: y − 2 = 2(x − 1), which simplifies to y = 2x.", "Midpoint = ((1 + 5) ÷ 2, (2 + 10) ÷ 2) = (3, 6).", "Length = √(4² + 8²) = √80 = 4√5."], "a": "Gradient 2, equation y = 2x, midpoint (3, 6), length 4√5 (about 8.94)."}, "mistakes": ["Subtracting the x-values in one order and the y-values in the other.", "Using the same gradient for a perpendicular line instead of the negative reciprocal.", "Mixing up x and y when substituting."], "chapters": ["Coordinate Geometry", "Linear Functions and Graphs"]}, {"slug": "geometry", "name": "Geometry", "desc": "O Level maths Geometry guide: angle rules, polygons, similarity, congruence and Pythagoras, with a worked example and common mistakes.", "intro": "Geometry questions reward clear reasons. Write the rule you use next to each angle you find.", "ideas": ["Angles on a straight line add to 180°, around a point to 360°, and in a triangle to 180°.", "With parallel lines, corresponding and alternate angles are equal, and co-interior angles add to 180°.", "The exterior angles of any polygon add to 360°. The interior angles add to (n − 2) × 180°.", "For similar shapes with length scale factor k, areas scale by k² and volumes by k³.", "Triangles are congruent by SSS, SAS, ASA or RHS."], "ex": {"q": "Each interior angle of a regular polygon is 150°. How many sides does it have?", "steps": ["Exterior angle = 180° − 150° = 30°.", "Number of sides = 360° ÷ 30° = 12.", "Check: the interior angle sum is (12 − 2) × 180° = 1800°, and 1800° ÷ 12 = 150°."], "a": "The polygon has 12 sides."}, "mistakes": ["Giving an answer without a reason when the question asks for one.", "Assuming a diagram is drawn to scale.", "Scaling an area by k instead of k²."], "chapters": ["Basic Geometry", "Polygons and Constructions", "Congruence and Similarity", "Pythagoras' Theorem", "Loci"]}, {"slug": "mensuration", "name": "Mensuration", "desc": "O Level maths Mensuration guide: area, volume and surface area of circles, cones, spheres and prisms, with a worked example and common mistakes.", "intro": "Mensuration is about measuring length, area and volume. Most errors come from using the wrong radius or the wrong unit.", "ideas": ["Circle: circumference = 2πr and area = πr².", "Sector: arc length = (θ ÷ 360) × 2πr and area = (θ ÷ 360) × πr².", "Prism and cylinder: volume = area of cross-section × length.", "Cone: volume = ⅓πr²h, curved surface area = πrl, where l is the slant height.", "Sphere: volume = 4⁄3πr³ and surface area = 4πr²."], "ex": {"q": "A cone has base radius 6 cm and height 8 cm. Find its volume and curved surface area.", "steps": ["Slant height l = √(6² + 8²) = √100 = 10 cm.", "Volume = ⅓ × π × 6² × 8 = 96π cm³, about 302 cm³.", "Curved surface area = π × 6 × 10 = 60π cm², about 188 cm²."], "a": "Volume 96π cm³ (302 cm³) and curved surface area 60π cm² (188 cm²)."}, "mistakes": ["Using the diameter as the radius.", "Using the height instead of the slant height for a curved surface.", "Mixing units, for example cm and m, or writing cm² for a volume."], "chapters": ["Perimeter and Area", "Volume and Surface Area", "Pyramids, Cones and Spheres"]}, {"slug": "trigonometry", "name": "Trigonometry", "desc": "O Level maths Trigonometry guide: SOH CAH TOA, sine and cosine rules, area of a triangle and bearings, with a worked example and common mistakes.", "intro": "Trigonometry connects angles and lengths. Label the sides first, then choose the ratio.", "ideas": ["In a right-angled triangle, sin = opposite ÷ hypotenuse, cos = adjacent ÷ hypotenuse and tan = opposite ÷ adjacent.", "Sine rule: a ÷ sin A = b ÷ sin B. Cosine rule: a² = b² + c² − 2bc cos A.", "Area of a triangle = ½ab sin C.", "Bearings are measured clockwise from north and written with three figures.", "Check that your calculator is in degree mode."], "ex": {"q": "A 5 m ladder leans against a wall. Its foot is 1.8 m from the wall. Find the angle the ladder makes with the ground and how high it reaches.", "steps": ["The adjacent side is 1.8 m and the hypotenuse is 5 m, so cos θ = 1.8 ÷ 5 = 0.36.", "θ = cos⁻¹(0.36) = 68.9° (1 decimal place).", "Height = √(5² − 1.8²) = √21.76 = 4.66 m (2 decimal places)."], "a": "The angle is 68.9° and the ladder reaches 4.66 m up the wall."}, "mistakes": ["Labelling opposite and adjacent from the wrong angle.", "Leaving the calculator in radian mode.", "Rounding early and losing accuracy in the final answer."], "chapters": ["Trigonometric Ratios", "Pythagoras' Theorem"]}, {"slug": "transformations-and-vectors", "name": "Transformations and vectors", "desc": "O Level maths Transformations and vectors guide: reflection, rotation, translation, enlargement and vector arithmetic, with a worked example and common mistakes.", "intro": "Transformations move shapes. Vectors describe those moves with numbers. Both reward exact, complete descriptions.", "ideas": ["A reflection needs a mirror line. A rotation needs a centre, an angle and a direction. A translation needs a vector. An enlargement needs a centre and a scale factor.", "Add vectors tip to tail. Subtract by adding the negative.", "The magnitude of the vector (x, y) is √(x² + y²).", "Parallel vectors are multiples of each other.", "Vector BA is the negative of vector AB."], "ex": {"q": "a = (3, −2) and b = (1, 4). Find 2a − b and its magnitude.", "steps": ["2a = (6, −4).", "2a − b = (6 − 1, −4 − 4) = (5, −8).", "Magnitude = √(5² + (−8)²) = √89 ≈ 9.43."], "a": "2a − b = (5, −8) and its magnitude is √89 ≈ 9.43."}, "mistakes": ["Describing a transformation with only part of the information, such as a rotation without a centre.", "Confusing AB with BA.", "Forgetting that a negative scale factor flips the image to the other side of the centre."], "chapters": ["Further Geometrical Transformations", "Vectors"]}, {"slug": "probability", "name": "Probability", "desc": "O Level maths Probability guide: single and combined events, tree diagrams, Venn diagrams and sets, with a worked example and common mistakes.", "intro": "Probability questions are short but easy to get wrong. Decide first whether the events are independent or the second draw changes.", "ideas": ["Probability is between 0 and 1. P(not A) = 1 − P(A).", "For independent events, multiply. For mutually exclusive events, add.", "Without replacement, the total changes for the second pick.", "Tree diagrams multiply along the branches and add between the branches that fit.", "Venn diagrams help with sets. Fill the overlap first."], "ex": {"q": "A bag has 5 red and 3 blue counters. Two are taken out without replacement. Find the probability that both are red, and the probability that they are different colours.", "steps": ["P(both red) = 5/8 × 4/7 = 20/56 = 5/14.", "P(red then blue) = 5/8 × 3/7 = 15/56, and P(blue then red) = 3/8 × 5/7 = 15/56.", "P(different colours) = 15/56 + 15/56 = 30/56 = 15/28."], "a": "P(both red) = 5/14 and P(different colours) = 15/28."}, "mistakes": ["Keeping the same denominator for the second pick when there is no replacement.", "Adding when the events need to be multiplied.", "Forgetting that \"different colours\" can happen in two orders."], "chapters": ["Sets and Probability", "Further Sets", "Probability of Combined Events"]}, {"slug": "statistics", "name": "Statistics", "desc": "O Level maths Statistics guide: mean, median, mode, range, cumulative frequency and histograms, with a worked example and common mistakes.", "intro": "Statistics asks you to summarise data and compare sets of data. Give a measure of average and a measure of spread.", "ideas": ["Mean = total ÷ number of values. Median is the middle value of ordered data. Mode is the most common value. Range = largest − smallest.", "For grouped data, estimate the mean using the midpoint of each class.", "Use cumulative frequency graphs to read the median and quartiles.", "Histogram: frequency density = frequency ÷ class width, and the area shows the frequency.", "To compare two sets, comment on an average and on the spread."], "ex": {"q": "Find the mean, median, mode and range of 4, 7, 7, 9, 10, 13.", "steps": ["Mean = (4 + 7 + 7 + 9 + 10 + 13) ÷ 6 = 50 ÷ 6 = 8.33 (3 significant figures).", "The data is already in order. The middle two values are 7 and 9, so the median is (7 + 9) ÷ 2 = 8.", "The mode is 7, because it appears twice.", "Range = 13 − 4 = 9."], "a": "Mean 8.33, median 8, mode 7 and range 9."}, "mistakes": ["Finding the median before putting the data in order.", "Using the bar height instead of the area in an unequal-width histogram.", "Comparing two data sets without mentioning spread."], "chapters": ["Statistical Data Handling", "Averages of Statistical Data", "Statistical Data Analysis"]}];
-const TOPIC_ROUTES = {};
-TOPICS.forEach(t => { TOPIC_ROUTES["/o-level-maths/" + t.slug] = t; });
-
-function TopicPage({ topic }) {
-  const path = "/o-level-maths/" + topic.slug;
-  useSEO({
-    title: `O Level Maths ${topic.name}: Guide and Worked Example | Math Mind`,
-    description: topic.desc,
-    path
-  });
-  return (
-    <PublicLayout>
-      <p style={{ margin: "22px 0 0", fontSize: 13 }}><a href="/cambridge-o-level-mathematics" style={PUB.link}>← All O Level maths topics</a></p>
-      <h1 style={PUB.h1}>O Level maths: {topic.name}</h1>
-      <p style={{ ...PUB.p, fontSize: 18 }}>{topic.intro}</p>
-
-      <Section title="Key ideas">
-        <ul style={{ ...PUB.p, paddingLeft: 20 }}>{topic.ideas.map(i => <li key={i} style={{ marginBottom: 6 }}>{i}</li>)}</ul>
-      </Section>
-
-      <Section title="Worked example">
-        <div style={PUB.card}>
-          <p style={{ ...PUB.p, color: "#E8E8F5", fontWeight: 700 }}>{topic.ex.q}</p>
-          <ol style={{ ...PUB.p, paddingLeft: 22 }}>{topic.ex.steps.map(s => <li key={s} style={{ marginBottom: 4 }}>{s}</li>)}</ol>
-          <p style={{ ...PUB.p, margin: 0, color: "#4ADE80", fontWeight: 700 }}>Answer: {topic.ex.a}</p>
-        </div>
-      </Section>
-
-      <Section title="Common mistakes">
-        <ul style={{ ...PUB.p, paddingLeft: 20 }}>{topic.mistakes.map(m => <li key={m} style={{ marginBottom: 6 }}>{m}</li>)}</ul>
-      </Section>
-
-      <Section title="Practise this topic on Math Mind">
-        <p style={PUB.p}>These chapters in Math Mind match this topic. Each question is split into steps with instant feedback.</p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-          {topic.chapters.map(c => <span key={c} style={{ background: "#1C1C2E", border: "1px solid #2E2E45", borderRadius: 99, padding: "6px 12px", fontSize: 13, color: "#C0C0DC" }}>{c}</span>)}
-        </div>
-        <a href="/?start=1" style={PUB.btn()}>Practise free</a>
-      </Section>
-
-      <Section title="Other topics">
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-          {TOPICS.filter(t => t.slug !== topic.slug).map(t => <a key={t.slug} href={"/o-level-maths/" + t.slug} style={PUB.link}>{t.name}</a>)}
-        </div>
-      </Section>
-      <p style={{ ...PUB.p, fontSize: 12, color: "#8888AA", marginTop: 24 }}>This guide is an original summary for revision. Check the official Cambridge syllabus for your exam year.</p>
-    </PublicLayout>
-  );
-}
-
 const PUBLIC_ROUTES = {
   "/cambridge-o-level-mathematics": HubPage,
   "/how-it-works": HowItWorksPage,
@@ -3128,13 +3052,153 @@ const PUBLIC_ROUTES = {
   "/faq": FaqPage
 };
 
-export default function App() {
+export default 
+function AdminPage() {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
+  const load = useCallback(async () => {
+    setBusy(true); setErr("");
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess && sess.session ? sess.session.access_token : null;
+      if (!token) throw new Error("Please sign in with the owner account.");
+      const qs = from && to ? ("?from=" + from + "&to=" + to) : "";
+      const res = await fetch("/api/admin" + qs, { headers: { Authorization: "Bearer " + token } });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || ("HTTP " + res.status));
+      setData(d);
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  }, [from, to]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const money = (v, cur) => (cur === "PKR" ? "Rs " : "$") + Number(v || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const card = (label, value, sub, color) => (
+    <div style={{ background: "#171728", border: "1px solid #2A2A45", borderRadius: 14, padding: 14 }}>
+      <div style={{ fontSize: 12, color: "#8888AA", marginBottom: 6 }}>{label}</div>
+      <div style={{ fontSize: 22, fontWeight: 800, color: color || "#E8E8F5" }}>{value}</div>
+      {sub && <div style={{ fontSize: 11, color: "#6E6E90", marginTop: 4 }}>{sub}</div>}
+    </div>
+  );
+  const box = { background: "#171728", border: "1px solid #2A2A45", borderRadius: 14, padding: 14, marginTop: 14 };
+  const th = { textAlign: "left", padding: "8px 10px", fontSize: 12, color: "#8888AA", borderBottom: "1px solid #2A2A45" };
+  const td = { padding: "9px 10px", fontSize: 13, borderBottom: "1px solid #20203A" };
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#0E0E1C", color: "#E8E8F5", padding: "24px 16px" }}>
+      <div style={{ maxWidth: 1000, margin: "0 auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <h1 style={{ fontSize: 24, margin: 0 }}>Cost &amp; Revenue</h1>
+            <p style={{ fontSize: 12, color: "#8888AA", margin: "4px 0 0" }}>Owner dashboard. Data live from Polar and Supabase.</p>
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)} style={{ background: "#171728", color: "#E8E8F5", border: "1px solid #2A2A45", borderRadius: 8, padding: "7px 9px" }} />
+            <input type="date" value={to} onChange={e => setTo(e.target.value)} style={{ background: "#171728", color: "#E8E8F5", border: "1px solid #2A2A45", borderRadius: 8, padding: "7px 9px" }} />
+            <button onClick={load} style={{ background: "#4F46E5", color: "#fff", border: 0, borderRadius: 8, padding: "8px 14px", fontWeight: 700, cursor: "pointer" }}>Refresh</button>
+          </div>
+        </div>
+
+        {busy && <p style={{ color: "#8888AA", marginTop: 20 }}>Loading…</p>}
+        {err && <p style={{ color: "#F87171", marginTop: 20 }}>{err}</p>}
+
+        {data && (
+          <>
+            <p style={{ fontSize: 12, color: "#6E6E90", marginTop: 14 }}>Period: {data.range.from} to {data.range.to} · 1 USD = {data.currency.usd_pkr} PKR</p>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10, marginTop: 10 }}>
+              {card("Total revenue (USD)", money(data.revenue.gross_usd), data.revenue.orders + " payments", "#34D399")}
+              {card("Total revenue (PKR)", money(data.revenue.gross_pkr, "PKR"), "at " + data.currency.usd_pkr + " / USD", "#34D399")}
+              {card("Polar fees", money(data.revenue.fees_usd), money(data.revenue.fees_pkr, "PKR") + " in PKR", "#F87171")}
+              {card("Net after fees", money(data.revenue.net_usd), money(data.revenue.net_pkr, "PKR"), "#E8E8F5")}
+              {card("Gemini AI cost", money(data.ai.total_usd), money(data.ai.total_pkr, "PKR"), "#FBBF24")}
+              {card("School AI cost", money(data.ai.schools_usd), "personal: " + money(data.ai.personal_usd), "#FBBF24")}
+              {card("Pending AI bills", money(data.ai.pending_usd), "not yet invoiced", "#FB923C")}
+              {card("AI reserve left", money(data.ai.reserve_left_usd), "budget " + money(data.ai.reserve_usd), "#60A5FA")}
+              {card("Actual profit", money(data.profit.net_usd), Math.round(data.profit.margin_pct) + "% margin", data.profit.net_usd >= 0 ? "#34D399" : "#F87171")}
+              {card("Profit (PKR)", money(data.profit.net_pkr, "PKR"), "net after fees and AI", data.profit.net_pkr >= 0 ? "#34D399" : "#F87171")}
+            </div>
+
+            {data.warning && <p style={{ color: "#FB923C", fontSize: 12, marginTop: 12 }}>Note: {data.warning}</p>}
+
+            <div style={box}>
+              <h2 style={{ fontSize: 16, margin: "0 0 10px" }}>Revenue by product</h2>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}>Product</th><th style={th}>Payments</th><th style={th}>USD</th><th style={th}>PKR</th></tr></thead>
+                <tbody>
+                  {(data.products || []).map((p, i) => (
+                    <tr key={i}><td style={td}>{p.product}</td><td style={td}>{p.count}</td><td style={td}>{money(p.amount)}</td><td style={td}>{money(p.amount * data.currency.usd_pkr, "PKR")}</td></tr>
+                  ))}
+                  {(!data.products || !data.products.length) && <tr><td style={td} colSpan={4}>No payments in this period.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={box}>
+              <h2 style={{ fontSize: 16, margin: "0 0 10px" }}>AI cost by plan</h2>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}>Plan</th><th style={th}>Calls</th><th style={th}>Cost USD</th><th style={th}>Cost PKR</th></tr></thead>
+                <tbody>
+                  {(data.ai.by_plan || []).map((p, i) => (
+                    <tr key={i}><td style={td}>{p.label || p.plan}</td><td style={td}>{p.calls}</td><td style={td}>{money(p.cost)}</td><td style={td}>{money(p.cost * data.currency.usd_pkr, "PKR")}</td></tr>
+                  ))}
+                  {(!data.ai.by_plan || !data.ai.by_plan.length) && <tr><td style={td} colSpan={4}>No AI usage logged yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={box}>
+              <h2 style={{ fontSize: 16, margin: "0 0 10px" }}>AI cost by model</h2>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}>Model</th><th style={th}>Calls</th><th style={th}>Tokens in</th><th style={th}>Tokens out</th><th style={th}>Cost USD</th></tr></thead>
+                <tbody>
+                  {(data.ai.by_model || []).map((m, i) => (
+                    <tr key={i}><td style={td}>{m.model || "unknown"}</td><td style={td}>{m.calls}</td><td style={td}>{Number(m.tin || 0).toLocaleString()}</td><td style={td}>{Number(m.tout || 0).toLocaleString()}</td><td style={td}>{money(m.cost)}</td></tr>
+                  ))}
+                  {(!data.ai.by_model || !data.ai.by_model.length) && <tr><td style={td} colSpan={5}>No AI usage logged yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={box}>
+              <h2 style={{ fontSize: 16, margin: "0 0 10px" }}>Schools: revenue, AI and profit</h2>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}>School</th><th style={th}>Plan</th><th style={th}>Students</th><th style={th}>Revenue</th><th style={th}>AI cost</th><th style={th}>Profit</th></tr></thead>
+                <tbody>
+                  {(data.schools || []).map(s => (
+                    <tr key={s.id}>
+                      <td style={td}>{s.name}</td>
+                      <td style={td}>{s.plan}{s.status !== "active" ? " (" + s.status + ")" : ""}</td>
+                      <td style={td}>{s.students}</td>
+                      <td style={td}>{money(s.revenue)}</td>
+                      <td style={td}>{money(s.ai_cost)}</td>
+                      <td style={{ ...td, color: s.profit >= 0 ? "#34D399" : "#F87171", fontWeight: 700 }}>{money(s.profit)}</td>
+                    </tr>
+                  ))}
+                  {(!data.schools || !data.schools.length) && <tr><td style={td} colSpan={6}>No schools yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+
+            <p style={{ fontSize: 11, color: "#6E6E90", marginTop: 14 }}>Pending AI bill = AI cost of the selected period, since Google invoices monthly. Set your budget with AI_RESERVE_USD.</p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function App() {
   const legalPath = window.location.pathname.replace(/\/+$/, "");
+  if (legalPath === "/admin") return <AdminPage />;
   if (legalPath === "/privacy") return <LegalPage kind="privacy" />;
   if (legalPath === "/terms") return <LegalPage kind="terms" />;
   const PublicPage = PUBLIC_ROUTES[legalPath];
   if (PublicPage) return <PublicPage />;
-  if (TOPIC_ROUTES[legalPath]) return <TopicPage topic={TOPIC_ROUTES[legalPath]} />;
   return (
     <ErrorBoundary>
       <AppInner />
