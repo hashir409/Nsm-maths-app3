@@ -3101,6 +3101,19 @@ function AdminPage() {
             <input type="date" value={to} onChange={e => setTo(e.target.value)} style={{ background: "#171728", color: "#E8E8F5", border: "1px solid #2A2A45", borderRadius: 8, padding: "7px 9px" }} />
             <button onClick={load} style={{ background: "#4F46E5", color: "#fff", border: 0, borderRadius: 8, padding: "8px 14px", fontWeight: 700, cursor: "pointer" }}>Refresh</button>
           </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+            {[["Last 30 days", 30], ["Last 90 days", 90], ["This month", 0], ["This year", 365]].map(([label, days]) => (
+              <button key={label} onClick={() => {
+                const end = new Date();
+                let start;
+                if (days === 0) start = new Date(end.getFullYear(), end.getMonth(), 1);
+                else if (days === 365) start = new Date(end.getFullYear(), 0, 1);
+                else start = new Date(end.getTime() - days * 86400000);
+                setFrom(start.toISOString().slice(0, 10));
+                setTo(end.toISOString().slice(0, 10));
+              }} style={{ background: "#171728", color: "#C0C0DC", border: "1px solid #2A2A45", borderRadius: 8, padding: "6px 10px", fontSize: 12, cursor: "pointer" }}>{label}</button>
+            ))}
+          </div>
         </div>
 
         {busy && <p style={{ color: "#8888AA", marginTop: 20 }}>Loading…</p>}
