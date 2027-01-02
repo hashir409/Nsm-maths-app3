@@ -494,10 +494,9 @@ function AuthScreen({ onAuthed }) {
     if (password.length < 6) { setError("Password must be at least 6 characters."); return; }
     let meta = {};
     if (mode === "signup") {
-      if (!/^[a-z0-9_]{3,20}$/.test(un)) {
-        setError("Username must be 3-20 characters: only a-z, 0-9 and _.");
-        return;
-      }
+      let base = (un || em.split("@")[0] || "user").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 14);
+      if (base.length < 3) base = "user" + base;
+      const auto = un ? base : base + Math.floor(100 + Math.random() * 900);
       if (accountType === "school_owner") {
         const need = ["full_name", "school_name", "campus_name", "city", "area", "campus_students"];
         if (need.some(k => !f[k].trim())) { setError("Please fill in your name, school name, campus name, city, area and the number of students in this campus."); return; }
@@ -520,7 +519,7 @@ function AuthScreen({ onAuthed }) {
         const { data, error: err } = await supabase.auth.signUp({
           email: em,
           password,
-          options: { data: { username: un, ...meta } }
+          options: { data: { username: auto, ...meta } }
         });
         if (err) throw err;
         if (data.user && data.user.identities && data.user.identities.length === 0) {
@@ -596,7 +595,7 @@ function AuthScreen({ onAuthed }) {
           <input value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email" type="email"
             autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" style={inp} />
           {mode === "signup" && (
-            <input value={username} onChange={e=>setUsername(e.target.value)} placeholder="Username (a-z, 0-9, _)"
+            <input value={username} onChange={e=>setUsername(e.target.value)} placeholder="Username (optional)"
               autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" style={inp} />
           )}
 
@@ -3133,6 +3132,52 @@ function AdminPage() {
               {card("AI reserve left", money(data.ai.reserve_left_usd), "budget " + money(data.ai.reserve_usd), "#60A5FA")}
               {card("Actual profit", money(data.profit.net_usd), Math.round(data.profit.margin_pct) + "% margin", data.profit.net_usd >= 0 ? "#34D399" : "#F87171")}
               {card("Profit (PKR)", money(data.profit.net_pkr, "PKR"), "net after fees and AI", data.profit.net_pkr >= 0 ? "#34D399" : "#F87171")}
+            </div>
+
+            {data.stats && (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10, marginTop: 10 }}>
+                {card("Total users", data.stats.total_users, "all accounts", "#60A5FA")}
+                {card("New users", data.stats.new_users, "in this period", "#34D399")}
+                {card("Verified emails", data.stats.verified_users, "confirmed accounts", "#A78BFA")}
+                {card("Schools", data.stats.total_schools, data.stats.active_schools + " active", "#FBBF24")}
+                {card("School students", data.stats.school_students, "active students", "#F472B6")}
+              </div>
+            )}
+
+            {data.stats && (
+              <div style={box}>
+                <h2 style={{ fontSize: 16, margin: "0 0 10px" }}>Users by plan</h2>
+                <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                  <thead><tr><th style={th}>Plan</th><th style={th}>Users</th><th style={th}>Share</th></tr></thead>
+                  <tbody>
+                    {(data.stats.by_plan || []).map((p, i) => (
+                      <tr key={i}>
+                        <td style={td}>{p.label}</td>
+                        <td style={td}>{p.count}</td>
+                        <td style={td}>{data.stats.total_users ? Math.round((p.count / data.stats.total_users) * 100) : 0}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div style={box}>
+              <h2 style={{ fontSize: 16, margin: "0 0 10px" }}>Latest users</h2>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><th style={th}>Email</th><th style={th}>Joined</th><th style={th}>Last sign in</th><th style={th}>Verified</th></tr></thead>
+                <tbody>
+                  {(data.users || []).slice(0, 12).map((u, i) => (
+                    <tr key={i}>
+                      <td style={td}>{u.email}</td>
+                      <td style={td}>{u.created_at ? new Date(u.created_at).toLocaleDateString() : "-"}</td>
+                      <td style={td}>{u.last_sign_in ? new Date(u.last_sign_in).toLocaleDateString() : "-"}</td>
+                      <td style={{ ...td, color: u.confirmed ? "#34D399" : "#F87171" }}>{u.confirmed ? "Yes" : "No"}</td>
+                    </tr>
+                  ))}
+                  {(!data.users || !data.users.length) && <tr><td style={td} colSpan={4}>No users yet.</td></tr>}
+                </tbody>
+              </table>
             </div>
 
             {data.warning && <p style={{ color: "#FB923C", fontSize: 12, marginTop: 12 }}>Note: {data.warning}</p>}
